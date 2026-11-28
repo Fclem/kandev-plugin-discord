@@ -421,6 +421,13 @@ func (p *Poster) syncStep(ctx context.Context, task *pluginsdk.Task, rec store.C
 	text = unmarked(text + ". Approve to move on, or post a message to request changes.")
 	nonce := stepNonce(rec, *awaiting)
 	msg, err := p.API.MessageSendOnce(ctx, rec.ChannelID, &discordgo.MessageSend{Content: text, Components: stepButtons(*awaiting, nonce[:8])}, nonce)
+	// Within Discord's nonce window the same approval state, awaited again
+	// after its prompt was resolved, gets that resolved prompt back: post
+	// anew under a nonce derived from it. A retry derives the same nonce.
+	for err == nil && resolved(msg) {
+		nonce = discordapi.Nonce(nonce, msg.ID)
+		msg, err = p.API.MessageSendOnce(ctx, rec.ChannelID, &discordgo.MessageSend{Content: text, Components: stepButtons(*awaiting, nonce[:8])}, nonce)
+	}
 	if err != nil {
 		return fmt.Errorf("posting step approval: %w", err)
 	}

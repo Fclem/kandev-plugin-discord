@@ -357,6 +357,9 @@ Wave 7:
   prompt that has the separator but still has buttons gets them removed;
   the step refresh reads the prompt and replaces a resolved one with a new
   post.
+- Adversarial review round 20 (1 finding) fixed: when the step post's
+  nonce returns an already resolved prompt, the post is repeated under a
+  nonce derived from that prompt (idempotent on retry).
 
 ## Risks
 

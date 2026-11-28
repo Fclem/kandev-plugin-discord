@@ -267,3 +267,32 @@ func TestResolvedStepPromptIsNotRevived(t *testing.T) {
 		assert.Empty(t, m.Components)
 	}
 }
+
+// The same approval state awaited again within Discord's nonce window, after
+// its prompt was resolved, gets a new live prompt rather than the resolved
+// one Discord returns for the old nonce.
+func TestStepAwaitedAgainAfterResolutionGetsALivePrompt(t *testing.T) {
+	f := newFixture(t)
+	denied := false
+	f.host.StepFn = func(q pluginsdk.ExactStepApprovalQuery) (pluginsdk.StepApproval, error) {
+		if denied {
+			return pluginsdk.StepApproval{}, status.Error(codes.PermissionDenied, "grant being re-saved")
+		}
+		return pluginsdk.StepApproval{SessionID: q.SessionID, TaskID: "t1", Awaiting: true,
+			FromStepID: "review", FromStepName: "Review", ToStepID: "done", ToStepName: "Done", ResourceVersion: "v1"}, nil
+	}
+	idle := pluginsdk.Session{ID: "s1", State: "WAITING_FOR_INPUT"}
+	f.sync(t, idle)
+	denied = true
+	f.sync(t, idle) // resolved: "No longer pending."
+	denied = false
+	f.sync(t, idle)
+	f.sync(t, idle)
+	step, posted, err := f.st.StepApproval(context.Background(), "t1")
+	require.NoError(t, err)
+	require.True(t, posted)
+	m := f.api.Message(f.rec.ChannelID, step.MessageID)
+	assert.NotContains(t, m.Content, "No longer pending")
+	assert.NotEmpty(t, m.Components)
+	assert.Len(t, f.api.SentMessages(f.rec.ChannelID), 2, "one new prompt, posted once")
+}

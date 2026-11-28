@@ -230,3 +230,9 @@
   prompt with live buttons after it was answered.
 - A step prompt that was already resolved is replaced by a new prompt when
   the same step awaits approval again, instead of getting its button back.
+
+### Fixed (adversarial review round 20)
+
+- A step that awaits approval again a few minutes after its prompt was
+  resolved gets a new prompt with a live Approve button, instead of the
+  resolved one Discord returned for the repeated post.
