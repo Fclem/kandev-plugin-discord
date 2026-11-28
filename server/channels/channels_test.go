@@ -463,3 +463,67 @@ func TestReopenOfAnInPlaceArchiveNeedsNoCategory(t *testing.T) {
 	ch := f.api.Channels[res.Rec.ChannelID]
 	assert.True(t, provision.SameOverwrites(ch.PermissionOverwrites, provision.TaskOverwrites(provision.RolesOf(f.guild, botID))), "still read-only")
 }
+
+// An in-place archive whose channel is deleted and later recreated drops
+// ArchivedInPlace: a later close at the limit archives the new channel in
+// place instead of leaving it active and writable.
+func TestArchivedInPlaceDoesNotOutliveItsChannel(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	for range CategoryCapacity {
+		f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: f.guild.ArchiveCategoryIDs[0], Type: discordgo.ChannelTypeGuildText})
+	}
+	closed := task()
+	at := "2026-11-25T12:00:00Z"
+	closed.ArchivedAt = &at
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+
+	// An admin deletes the read-only channel in Discord (frees room).
+	delete(f.api.Channels, res.Rec.ChannelID)
+	rec := MarkDeleted(res.Rec, f.now)
+
+	// The task is unarchived: a new channel is created.
+	f.now = f.now.Add(time.Minute)
+	res, err = f.run(task(), rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusActive, res.Rec.Status)
+
+	// The server is back at 500 channels when the task closes again.
+	f.notes = nil
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	ch := f.api.Channels[res.Rec.ChannelID]
+	assert.Equal(t, store.StatusArchived, res.Rec.Status, "closed task's channel still active")
+	assert.True(t, provision.SameOverwrites(ch.PermissionOverwrites, provision.ReadOnlyOverwrites(provision.RolesOf(f.guild, botID))), "closed task's channel still writable")
+	assert.Len(t, f.notes, 1, "no in-place note")
+}
+
+// Retention deleting an in-place archive drops the flag too.
+func TestRetentionClearsArchivedInPlace(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	for range CategoryCapacity {
+		f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: f.guild.ArchiveCategoryIDs[0], Type: discordgo.ChannelTypeGuildText})
+	}
+	closed := task()
+	at := "2026-11-25T12:00:00Z"
+	closed.ArchivedAt = &at
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+	f.now = f.now.Add(31 * 24 * time.Hour)
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusDeleted, res.Rec.Status)
+	assert.False(t, res.Rec.ArchivedInPlace, "deleted record keeps ArchivedInPlace")
+}

@@ -411,6 +411,9 @@ Wave 7:
   overwrites when the channel already sits in a destination category; an
   in-place archive is flagged (`ArchivedInPlace`) and retried at each
   archived-channel sync until the move succeeds.
+- Adversarial review round 34 (1 finding) fixed: `ArchivedInPlace` is
+  cleared by `MarkDeleted`, `remove`, and a new channel; `move` only trusts
+  it for an archived record.
 
 ## Risks
 

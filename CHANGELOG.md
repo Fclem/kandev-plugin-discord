@@ -333,3 +333,9 @@
 - Archiving or reopening a channel that already sits in the right kind of
   category only changes its permissions, so it works even at the server
   limit.
+
+### Fixed (adversarial review round 34)
+
+- The "archived in place" mark is dropped with its channel, so a task
+  that is deleted, reopened, and closed again at the server limit still
+  gets its new channel made read-only.

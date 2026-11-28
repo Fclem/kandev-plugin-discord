@@ -214,7 +214,7 @@ const atCapacity = "the server reached Discord's 500-channel limit"
 func MarkDeleted(rec store.Channel, now time.Time) store.Channel {
 	rec.Status = store.StatusDeleted
 	rec.LastError = deletedInDiscord
-	rec.UpdatedAt, rec.AccessLostAt = now, time.Time{}
+	rec.UpdatedAt, rec.AccessLostAt, rec.ArchivedInPlace = now, time.Time{}, false
 	return rec
 }
 
@@ -402,7 +402,7 @@ func (m *Manager) create(ctx context.Context, in Input) (Result, error) {
 		rec.RolesKey = made.RolesKey
 		rec.InboundCursor, rec.InboundInflight = ch.ID, ""
 		rec.CardMessageID, rec.CardHash, rec.CardPinned = "", "", false
-		rec.ClosedAt, rec.DeleteAfter = time.Time{}, time.Time{}
+		rec.ClosedAt, rec.DeleteAfter, rec.ArchivedInPlace = time.Time{}, time.Time{}, false
 		if prev.OutboundCursor.CreatedAt == "" {
 			rec.OutboundCursor = store.Cursor{CreatedAt: initialCursor(in.Task, in.Now)}
 		}
@@ -543,7 +543,7 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 			rec.LastError, rec.UpdatedAt = atCapacity, in.Now
 			return Result{Rec: rec, Changed: true}, nil
 		}
-		if rec.ArchivedInPlace {
+		if rec.ArchivedInPlace && rec.Status == store.StatusArchived {
 			return Result{Rec: rec}, nil // still no room: stays where it is
 		}
 		// Archive in place: read-only where it is, so the closed task's
@@ -585,7 +585,7 @@ func (m *Manager) remove(ctx context.Context, in Input, why string) (Result, err
 	if err := m.API.ChannelDelete(ctx, rec.ChannelID); err != nil && !discordapi.IsGone(err) {
 		return Result{Rec: rec}, fmt.Errorf("deleting channel (%s): %w", why, err)
 	}
-	rec.Status, rec.UpdatedAt, rec.LastError, rec.AccessLostAt = store.StatusDeleted, in.Now, "", time.Time{}
+	rec.Status, rec.UpdatedAt, rec.LastError, rec.AccessLostAt, rec.ArchivedInPlace = store.StatusDeleted, in.Now, "", time.Time{}, false
 	return Result{Rec: rec, Changed: true}, nil
 }
 
