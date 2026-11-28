@@ -398,6 +398,10 @@ Wave 7:
   are read with `GET /channels/{id}` (`discordapi.Probe`): only a 404 means
   deleted, a 403 is lost access; a per-guild departure counter keeps a
   provisioning pass that a departure overtook from ending the hold.
+- Adversarial review round 31 (1 finding) fixed: `mapError` keeps Invalid
+  Form Body field codes; a create or move refused with
+  `CHANNEL_PARENT_MAX_CHANNELS` marks that category full for the placement
+  and retries in the next one or a new rollover category (`tryParents`).
 
 ## Risks
 

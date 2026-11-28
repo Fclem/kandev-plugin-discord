@@ -254,20 +254,22 @@ func TestInteractionRespondNeverParsesMentions(t *testing.T) {
 
 func TestClientErrorClassification(t *testing.T) {
 	cases := []struct {
-		name      string
-		status    int
-		body      string
-		gone      bool
-		forbidden bool
-		code      int
+		name       string
+		status     int
+		body       string
+		gone       bool
+		forbidden  bool
+		code       int
+		parentFull bool
 	}{
-		{"unknown channel", http.StatusNotFound, `{"code":10003,"message":"Unknown Channel"}`, true, false, CodeUnknownChannel},
-		{"unknown message", http.StatusNotFound, `{"code":10008,"message":"Unknown Message"}`, true, false, CodeUnknownMessage},
-		{"bare 404", http.StatusNotFound, ``, true, false, 0},
-		{"missing access", http.StatusForbidden, `{"code":50001,"message":"Missing Access"}`, false, true, CodeMissingAccess},
-		{"missing permissions", http.StatusForbidden, `{"code":50013,"message":"Missing Permissions"}`, false, true, CodeMissingPermissions},
-		{"pins full", http.StatusBadRequest, `{"code":30003,"message":"Maximum number of pins reached (50)"}`, false, false, CodeMaxPinsReached},
-		{"server error", http.StatusInternalServerError, ``, false, false, 0},
+		{"unknown channel", http.StatusNotFound, `{"code":10003,"message":"Unknown Channel"}`, true, false, CodeUnknownChannel, false},
+		{"unknown message", http.StatusNotFound, `{"code":10008,"message":"Unknown Message"}`, true, false, CodeUnknownMessage, false},
+		{"bare 404", http.StatusNotFound, ``, true, false, 0, false},
+		{"missing access", http.StatusForbidden, `{"code":50001,"message":"Missing Access"}`, false, true, CodeMissingAccess, false},
+		{"missing permissions", http.StatusForbidden, `{"code":50013,"message":"Missing Permissions"}`, false, true, CodeMissingPermissions, false},
+		{"pins full", http.StatusBadRequest, `{"code":30003,"message":"Maximum number of pins reached (50)"}`, false, false, CodeMaxPinsReached, false},
+		{"category full", http.StatusBadRequest, `{"code":50035,"message":"Invalid Form Body","errors":{"parent_id":{"_errors":[{"code":"CHANNEL_PARENT_MAX_CHANNELS","message":"Maximum number of channels in category reached (50)"}]}}}`, false, false, 50035, true},
+		{"server error", http.StatusInternalServerError, ``, false, false, 0, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -283,6 +285,7 @@ func TestClientErrorClassification(t *testing.T) {
 			if tc.code != 0 {
 				assert.True(t, HasCode(err, tc.code))
 			}
+			assert.Equal(t, tc.parentFull, IsParentFull(err))
 			assert.False(t, errors.Is(err, ErrHalted), "only 401 halts")
 			assert.False(t, c.Halted())
 			assert.NotContains(t, err.Error(), "secret-token")

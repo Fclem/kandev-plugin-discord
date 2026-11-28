@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
@@ -77,6 +78,9 @@ type Error struct {
 	Status  int
 	Code    int
 	Message string
+	// FormCodes are the field error codes of an Invalid Form Body (50035)
+	// response, such as CHANNEL_PARENT_MAX_CHANNELS.
+	FormCodes []string
 }
 
 func (e *Error) Error() string {
@@ -87,7 +91,22 @@ func (e *Error) Error() string {
 	if e.Message != "" {
 		msg += ": " + e.Message
 	}
+	if len(e.FormCodes) > 0 {
+		msg += " (" + strings.Join(e.FormCodes, ", ") + ")"
+	}
 	return msg
+}
+
+// formParentFull is Discord's field error for a category that already has
+// its maximum of 50 channels.
+const formParentFull = "CHANNEL_PARENT_MAX_CHANNELS"
+
+// IsParentFull reports a create or move rejected because the category is
+// full. Discord counts every child, including channels the bot cannot see
+// (which the guild listing omits).
+func IsParentFull(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && slices.Contains(e.FormCodes, formParentFull)
 }
 
 // Status returns the HTTP status of a Discord error, or 0.

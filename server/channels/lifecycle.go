@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -242,6 +243,28 @@ type placement struct {
 	m        *Manager
 	guild    store.Guild
 	channels []*discordgo.Channel
+	// full holds categories Discord refused as full during this placement:
+	// the listing omits children the bot cannot see, which Discord counts.
+	full map[string]bool
+}
+
+// tryParents runs op on a category with room, moving on to the next one
+// (or a new rollover category) while Discord answers that it is full.
+func (p *placement) tryParents(ctx context.Context, workspaceID string, archive bool, op func(parent string) error) error {
+	for range 5 {
+		parent, err := p.categoryWithRoom(ctx, workspaceID, archive)
+		if err != nil {
+			return err
+		}
+		if err := op(parent); !discordapi.IsParentFull(err) || p.full[parent] {
+			return err
+		}
+		if p.full == nil {
+			p.full = map[string]bool{}
+		}
+		p.full[parent] = true
+	}
+	return errors.New("every category Discord offered was full")
 }
 
 // place locks category selection, refreshes the guild record, lists the
@@ -294,25 +317,24 @@ func (m *Manager) create(ctx context.Context, in Input) (Result, error) {
 				return err
 			}
 		}
-		parent, err := p.categoryWithRoom(ctx, workspaceOf(in), false)
-		if err != nil {
-			return err
-		}
-		want.RolesKey = RolesKey(p.guild)
-		if m.SaveIntent != nil {
-			intent := rec
-			// No channel yet: a former (deleted) channel must not be routed.
-			intent.ChannelID, intent.Status, intent.Creation = "", store.StatusCreating, &want
-			if err := m.SaveIntent(ctx, intent); err != nil {
-				return fmt.Errorf("saving creation intent: %w", err)
+		return p.tryParents(ctx, workspaceOf(in), false, func(parent string) error {
+			want.RolesKey = RolesKey(p.guild)
+			if m.SaveIntent != nil {
+				intent := rec
+				// No channel yet: a former (deleted) channel must not be routed.
+				intent.ChannelID, intent.Status, intent.Creation = "", store.StatusCreating, &want
+				if err := m.SaveIntent(ctx, intent); err != nil {
+					return fmt.Errorf("saving creation intent: %w", err)
+				}
 			}
-		}
-		ch, err = m.API.GuildChannelCreate(ctx, p.guild.GuildID, discordgo.GuildChannelCreateData{
-			Name: want.Name, Type: discordgo.ChannelTypeGuildText, Topic: want.Topic,
-			ParentID: parent, PermissionOverwrites: provision.TaskOverwrites(m.roles(p.guild)),
+			var err error
+			ch, err = m.API.GuildChannelCreate(ctx, p.guild.GuildID, discordgo.GuildChannelCreateData{
+				Name: want.Name, Type: discordgo.ChannelTypeGuildText, Topic: want.Topic,
+				ParentID: parent, PermissionOverwrites: provision.TaskOverwrites(m.roles(p.guild)),
+			})
+			made = want
+			return err
 		})
-		made = want
-		return err
 	})
 	if err == nil {
 		rec.ChannelID, rec.Status, rec.LastError, rec.Creation, rec.AccessLostAt = ch.ID, store.StatusActive, "", nil, time.Time{}
@@ -437,16 +459,14 @@ func (m *Manager) reopen(ctx context.Context, in Input) (Result, error) {
 func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, error) {
 	rec := in.Rec
 	err := m.place(ctx, in, func(p *placement) error {
-		parent, err := p.categoryWithRoom(ctx, workspaceOf(in), archive)
-		if err != nil {
+		return p.tryParents(ctx, workspaceOf(in), archive, func(parent string) error {
+			overwrites := provision.TaskOverwrites(m.roles(p.guild))
+			if archive {
+				overwrites = provision.ReadOnlyOverwrites(m.roles(p.guild))
+			}
+			_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{ParentID: parent, PermissionOverwrites: overwrites})
 			return err
-		}
-		overwrites := provision.TaskOverwrites(m.roles(p.guild))
-		if archive {
-			overwrites = provision.ReadOnlyOverwrites(m.roles(p.guild))
-		}
-		_, err = m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{ParentID: parent, PermissionOverwrites: overwrites})
-		return err
+		})
 	})
 	if err != nil {
 		if discordapi.IsGone(err) {
@@ -515,7 +535,7 @@ func (p *placement) categoryWithRoom(ctx context.Context, workspaceID string, ar
 		}
 	}
 	for _, id := range kept {
-		if isCategory[id] && counts[id] < CategoryCapacity {
+		if isCategory[id] && !p.full[id] && counts[id] < CategoryCapacity {
 			if len(kept) == len(ids) {
 				return id, nil
 			}

@@ -342,6 +342,9 @@ func (f *Fake) GuildChannelCreate(_ context.Context, guildID string, data discor
 	if err := f.record("GuildChannelCreate", guildID, data); err != nil {
 		return nil, err
 	}
+	if err := f.parentFullLocked(data.ParentID); err != nil {
+		return nil, err
+	}
 	ch := &discordgo.Channel{
 		ID: f.newIDLocked(), GuildID: guildID, Name: data.Name, Type: data.Type, Topic: data.Topic,
 		ParentID: data.ParentID, PermissionOverwrites: data.PermissionOverwrites,
@@ -367,7 +370,10 @@ func (f *Fake) ChannelEdit(_ context.Context, channelID string, data *discordgo.
 	if data.Topic != "" {
 		ch.Topic = data.Topic
 	}
-	if data.ParentID != "" {
+	if data.ParentID != "" && data.ParentID != ch.ParentID {
+		if err := f.parentFullLocked(data.ParentID); err != nil {
+			return nil, err
+		}
 		ch.ParentID = data.ParentID
 	}
 	if data.PermissionOverwrites != nil {
@@ -375,6 +381,24 @@ func (f *Fake) ChannelEdit(_ context.Context, channelID string, data *discordgo.
 	}
 	c := *ch
 	return &c, nil
+}
+
+// parentFullLocked enforces Discord's 50-channel category limit, counting
+// every child, hidden ones included.
+func (f *Fake) parentFullLocked(parentID string) error {
+	if parentID == "" {
+		return nil
+	}
+	n := 0
+	for _, c := range f.Channels {
+		if c.ParentID == parentID {
+			n++
+		}
+	}
+	if n < 50 {
+		return nil
+	}
+	return &Error{Status: 400, Code: 50035, Message: "Invalid Form Body", FormCodes: []string{formParentFull}}
 }
 
 func (f *Fake) ChannelDelete(_ context.Context, channelID string) error {

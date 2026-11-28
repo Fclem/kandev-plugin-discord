@@ -241,7 +241,8 @@ func (c *Client) InteractionEdit(ctx context.Context, interaction *discordgo.Int
 }
 
 // mapError converts discordgo REST errors into *Error, dropping the request
-// (which carries the Authorization header) and the raw body.
+// (which carries the Authorization header) and the raw body; only the
+// field error codes of an Invalid Form Body are kept.
 func mapError(err error) error {
 	if err == nil {
 		return nil
@@ -252,10 +253,42 @@ func mapError(err error) error {
 		if rest.Message != nil {
 			out.Code, out.Message = rest.Message.Code, rest.Message.Message
 		}
+		var body struct {
+			Errors any `json:"errors"`
+		}
+		if json.Unmarshal(rest.ResponseBody, &body) == nil {
+			out.FormCodes = formCodes(body.Errors, nil)
+		}
 		return out
 	}
 	return &transportError{msg: redactURLs(err.Error()), err: err}
 }
+
+// formCodes collects the codes of an Invalid Form Body's nested
+// {"field": {"_errors": [{"code": "..."}]}} tree. Codes are upper-case
+// constants; anything else is dropped.
+func formCodes(v any, out []string) []string {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return out
+	}
+	for key, child := range obj {
+		if key != "_errors" {
+			out = formCodes(child, out)
+			continue
+		}
+		list, _ := child.([]any)
+		for _, item := range list {
+			e, _ := item.(map[string]any)
+			if code, _ := e["code"].(string); formCode.MatchString(code) {
+				out = append(out, code)
+			}
+		}
+	}
+	return out
+}
+
+var formCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 // transportError hides request URLs: interaction and webhook paths embed
 // the interaction token. Unwrap keeps errors.Is for context errors.

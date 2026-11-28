@@ -310,3 +310,9 @@
 - A removal from the server during a provisioning pass keeps the
   workspace paused, and the messages posted meanwhile are caught up after
   the re-invite.
+
+### Fixed (adversarial review round 31)
+
+- When Discord refuses a channel because its category is full (it counts
+  channels the bot cannot see), the plugin uses the next category or opens
+  a new one instead of retrying the full category forever.

@@ -318,3 +318,23 @@ func TestNameIsLowercaseAndSurvivesDiscordLowercasing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, f.api.CallsTo("GuildChannelCreate"), 1, "the lost creation is adopted, not duplicated")
 }
+
+// A category holds 50 channels, one hidden from the bot, so the listing
+// shows 49. Discord counts the hidden one and refuses the 51st: creation
+// moves on to a rollover category instead of retrying the full one forever.
+func TestHiddenChildCountsAgainstCategoryCapacity(t *testing.T) {
+	f := newFixture(t)
+	full := f.guild.TaskCategoryIDs[0]
+	for i := range CategoryCapacity {
+		ch := f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: full, Type: discordgo.ChannelTypeGuildText})
+		if i == 0 {
+			f.api.Hidden[ch.ID] = true
+		}
+	}
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	require.Equal(t, store.StatusActive, res.Rec.Status)
+	parent := f.api.Channels[res.Rec.ChannelID].ParentID
+	assert.NotEqual(t, full, parent, "placed outside the full category")
+	assert.Equal(t, provision.TaskCategoryName+" 2", f.api.Channels[parent].Name)
+}
