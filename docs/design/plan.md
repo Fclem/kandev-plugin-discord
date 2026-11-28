@@ -366,6 +366,11 @@ Wave 7:
   folded into `RolesKey` so existing channels converge); `allowed_user_ids`
   documented as authority without channel access; release checkouts use
   `persist-credentials: false`, with the token passed only to the pushes.
+- Adversarial review round 23 (1 finding) fixed: the release workflow is
+  split into read-only jobs that run code (`prepare`, `verify`) and write
+  jobs that run none (`push` applies the metadata snapshot uploaded before
+  any check ran and allows only version-line changes; `release` uploads the
+  verified files), with git hooks disabled and the token kept off argv.
 
 ## Risks
 

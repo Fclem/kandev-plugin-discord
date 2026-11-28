@@ -2,6 +2,11 @@ name: release
 
 # Manual releases validate the candidate package before changing main or tags.
 # Pushed release tags run the same checks before GitHub publishes assets.
+#
+# Jobs that run repository or third-party code (Go modules, npm packages, the
+# Kandev packaging tools) only get a read-only token. The jobs holding
+# contents: write (push, release) run none of it: push applies a checked
+# metadata patch with git, release only uploads verified files.
 on:
   push:
     tags:
@@ -32,13 +37,15 @@ permissions:
 
 jobs:
   prepare:
-    name: Validate and prepare release commit
+    name: Validate the release candidate
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      base: ${{ steps.version.outputs.base }}
     steps:
       - name: Require main
         env:
@@ -56,8 +63,6 @@ jobs:
           path: plugin
           ref: main
           fetch-depth: 0
-          # Builds and tests run third-party code: only the push step below
-          # gets the write token.
           persist-credentials: false
 
       - name: Read pinned packaging-tool revision
@@ -107,7 +112,6 @@ jobs:
         working-directory: plugin
         env:
           BUMP: ${{ inputs.bump }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           CURRENT_VERSION="$(sed -nE 's/^version: "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' manifest.yaml)"
@@ -137,12 +141,9 @@ jobs:
           TAG="v$NEXT"
 
           if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
-            echo "Tag already exists locally: $TAG" >&2
+            echo "Tag already exists: $TAG" >&2
             exit 1
           fi
-          AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          REMOTE_TAG="$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" ls-remote --tags origin "refs/tags/$TAG")"
-          test -z "$REMOTE_TAG" || { echo "Tag already exists on origin: $TAG" >&2; exit 1; }
 
           echo "Current version: $CURRENT_VERSION"
           echo "Latest release tag: ${LATEST_TAG:-none}"
@@ -150,6 +151,7 @@ jobs:
           echo "version=$NEXT" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "previous_tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Report dry run
         if: ${{ inputs.dry_run }}
@@ -180,6 +182,19 @@ jobs:
             test ! -f CHANGELOG.md || tail -n +2 CHANGELOG.md
           } > CHANGELOG.md.next
           mv CHANGELOG.md.next CHANGELOG.md
+          mkdir -p "$RUNNER_TEMP/release-metadata"
+          cp manifest.yaml Makefile CHANGELOG.md "$RUNNER_TEMP/release-metadata/"
+
+      # Uploaded before any repository or third-party code runs, so the
+      # checks below cannot alter what the push job commits.
+      - name: Upload release metadata
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-metadata
+          path: ${{ runner.temp }}/release-metadata/
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Validate release identity
         if: ${{ !inputs.dry_run }}
@@ -206,42 +221,87 @@ jobs:
           PACKAGE_FILE="$(make --no-print-directory -s package-file)"
           sh scripts/verify-release-version.sh "$TAG" "$PACKAGE_FILE"
 
-      - name: Commit and tag validated release metadata
-        if: ${{ !inputs.dry_run }}
+  push:
+    name: Commit and tag the release
+    needs: prepare
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Check out the validated commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: plugin
+          ref: ${{ needs.prepare.outputs.base }}
+          persist-credentials: false
+
+      - name: Download release metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-metadata
+          path: ${{ runner.temp }}/release-metadata
+
+      - name: Apply and check release metadata
         working-directory: plugin
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          METADATA: ${{ runner.temp }}/release-metadata
+        run: |
+          set -euo pipefail
+          cp "$METADATA/manifest.yaml" "$METADATA/Makefile" "$METADATA/CHANGELOG.md" .
+          # Only the version lines of manifest.yaml and Makefile may change.
+          unexpected="$(git diff -U0 -- manifest.yaml Makefile | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' | grep -vE '^[-+](version: "[0-9]+\.[0-9]+\.[0-9]+"|VERSION := [0-9]+\.[0-9]+\.[0-9]+)$' || true)"
+          test -z "$unexpected" || { echo "Unexpected metadata change:" >&2; echo "$unexpected" >&2; exit 1; }
+          grep -qx "version: \"$VERSION\"" manifest.yaml
+          grep -qx "VERSION := $VERSION" Makefile
+          test -z "$(git status --porcelain -- . ':!manifest.yaml' ':!Makefile' ':!CHANGELOG.md')"
+
+      - name: Commit, tag, and push
+        working-directory: plugin
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add manifest.yaml Makefile CHANGELOG.md
-          git commit -m "release: $VERSION"
-          git tag -a "$TAG" -m "Release $VERSION"
-          AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push origin HEAD:main
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push origin "$TAG"
+          git -c core.hooksPath=/dev/null add manifest.yaml Makefile CHANGELOG.md
+          git -c core.hooksPath=/dev/null commit -m "release: $VERSION"
+          git -c core.hooksPath=/dev/null tag -a "$TAG" -m "Release $VERSION"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_KEY_1=core.hooksPath
+          export GIT_CONFIG_VALUE_1=/dev/null
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")" || { echo "Tag already exists on origin: $TAG" >&2; exit 1; }
+          git push origin HEAD:main
+          git push origin "$TAG"
 
-  publish:
-    name: Verify package and publish release
-    needs: prepare
+  verify:
+    name: Verify the release package
+    needs: push
     if: >-
       ${{
         always() &&
         (github.event_name == 'push' ||
-        (github.event_name == 'workflow_dispatch' && !inputs.dry_run && needs.prepare.result == 'success'))
+        (github.event_name == 'workflow_dispatch' && !inputs.dry_run && needs.push.result == 'success'))
       }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+      package: ${{ steps.verify.outputs.package }}
     steps:
       - name: Check out release commit
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           path: plugin
-          ref: ${{ github.event_name == 'push' && github.ref || needs.prepare.outputs.tag }}
+          ref: ${{ github.event_name == 'push' && github.ref || needs.push.outputs.tag }}
           persist-credentials: false
 
       - name: Read pinned packaging-tool revision
@@ -285,7 +345,7 @@ jobs:
         id: verify
         working-directory: plugin
         env:
-          TAG: ${{ github.event_name == 'push' && github.ref_name || needs.prepare.outputs.tag }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || needs.push.outputs.tag }}
         run: |
           set -euo pipefail
           sh scripts/verify-release-version.sh "$TAG"
@@ -311,11 +371,35 @@ jobs:
           tar -xOzf "$PACKAGE_FILE" checksums.txt > checksums.txt
           sha256sum "$PACKAGE_FILE" >> checksums.txt
 
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            plugin/${{ steps.verify.outputs.package }}
+            plugin/checksums.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish the GitHub release
+    needs: verify
+    if: ${{ always() && needs.verify.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: ${{ steps.verify.outputs.tag }}
+          tag_name: ${{ needs.verify.outputs.tag }}
           files: |
-            plugin/${{ steps.verify.outputs.package }}
-            plugin/checksums.txt
+            release-files/${{ needs.verify.outputs.package }}
+            release-files/checksums.txt
           generate_release_notes: true

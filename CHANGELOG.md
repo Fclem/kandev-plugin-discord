@@ -249,3 +249,10 @@
   authority in every bound server but no channel access.
 - The release workflow no longer leaves a push-capable token on disk while
   dependencies, tests, and packaging tools run; only the push uses it.
+
+### Fixed (adversarial review round 23)
+
+- The release workflow runs builds, tests, and packaging tools only in jobs
+  with a read-only token. Two separate jobs hold write access and run no
+  repository or third-party code: one commits and tags a checked metadata
+  snapshot, the other uploads the verified package.
