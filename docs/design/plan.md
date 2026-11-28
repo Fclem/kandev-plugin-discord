@@ -383,6 +383,9 @@ Wave 7:
   from the event or `push` (package name derived from it) with
   `overwrite_files: false`; `push` recomputes the version with
   `scripts/next-version.sh` and requires it to equal `prepare`'s.
+- Adversarial review round 27 (1 finding) fixed: `slug` lowercases after
+  NFKD, so compatibility characters (™ → tm) match the lowercase names
+  Discord stores and creation adoption finds them.
 
 ## Risks
 

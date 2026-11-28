@@ -293,3 +293,28 @@ func TestOverlongRetentionNeverDeletes(t *testing.T) {
 	assert.Equal(t, store.StatusArchived, rec.Status)
 	assert.NotNil(t, f.api.Channels[rec.ChannelID])
 }
+
+// Compatibility characters decompose to uppercase ASCII (™ → TM); names stay
+// lowercase, as Discord stores them, so a lost creation is adopted by name.
+func TestNameIsLowercaseAndSurvivesDiscordLowercasing(t *testing.T) {
+	for _, title := range []string{"Acme™ rollout", "ℍello", "𝐁uild fix"} {
+		got := Name(&pluginsdk.Task{Identifier: "KD-1", Title: title})
+		assert.Equal(t, strings.ToLower(got), got, title)
+	}
+	assert.Equal(t, "kd-1-acmetm-rollout", Name(&pluginsdk.Task{Identifier: "KD-1", Title: "Acme™ rollout"}))
+
+	f := newFixture(t)
+	f.api.StartIDsAt(f.now)
+	tk := task()
+	tk.Title = "Acme™ login"
+	rec := f.creating(t, tk)
+	require.Len(t, f.api.CallsTo("GuildChannelCreate"), 1)
+	for _, ch := range f.api.GuildChannelList(guildID) {
+		if ch.Type == discordgo.ChannelTypeGuildText {
+			ch.Name = strings.ToLower(ch.Name) // what Discord stores
+		}
+	}
+	_, err := f.run(tk, rec)
+	require.NoError(t, err)
+	assert.Len(t, f.api.CallsTo("GuildChannelCreate"), 1, "the lost creation is adopted, not duplicated")
+}

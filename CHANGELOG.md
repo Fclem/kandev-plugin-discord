@@ -279,3 +279,9 @@
 - The release push job computes the next version itself
   (`scripts/next-version.sh`, also used by the checks) and only accepts the
   validation job's version when it matches.
+
+### Fixed (adversarial review round 27)
+
+- Channel names are lowercase even for titles with characters such as ™,
+  so a channel whose creation reply was lost is adopted instead of
+  duplicated.

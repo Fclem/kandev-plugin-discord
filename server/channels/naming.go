@@ -38,10 +38,12 @@ func Name(task *pluginsdk.Task) string {
 func slug(s string) string {
 	var b strings.Builder
 	dash := false
-	for _, r := range norm.NFKD.String(strings.ToLower(s)) {
+	// Lowercase after NFKD: compatibility forms decompose to uppercase
+	// ASCII (™ → TM), and Discord lowercases channel names.
+	for _, r := range norm.NFKD.String(s) {
 		switch {
 		case r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)):
-			b.WriteRune(r)
+			b.WriteRune(unicode.ToLower(r))
 			dash = false
 		case unicode.Is(unicode.Mn, r):
 			// drop combining marks left by NFKD (é → e)
