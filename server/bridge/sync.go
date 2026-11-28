@@ -47,7 +47,7 @@ func (b *Bridge) kickAfter(taskID string, d time.Duration) {
 func (b *Bridge) channelManager(workspaceID string) *channels.Manager {
 	return &channels.Manager{
 		API: b.api, Config: b.cfg, BotUserID: b.botID(), RetryPoint: b.accessRetryPoint(workspaceID),
-		CategoryLock: &b.categoryMu, CurrentGuild: b.guild,
+		CategoryLock: &b.categoryMu, Refusals: b.refusals, CurrentGuild: b.guild,
 		SaveGuild: b.setGuild, Note: b.postStatus,
 		SaveIntent: func(ctx context.Context, rec store.Channel) error {
 			if err := b.st.PutChannel(ctx, rec, rec.ChannelID); err != nil {

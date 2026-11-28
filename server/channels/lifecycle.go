@@ -41,6 +41,9 @@ type Manager struct {
 	// CategoryLock serializes category selection, rollover, and the channel
 	// placement that counts against it, across every task of the process.
 	CategoryLock *sync.Mutex
+	// Refusals are the categories Discord refused as full, shared across
+	// placements under CategoryLock; nil keeps them for this Manager only.
+	Refusals CategoryRefusals
 	// CurrentGuild returns the latest guild record (after other tasks'
 	// rollovers); nil means use Input.Guild.
 	CurrentGuild func(workspaceID string) (store.Guild, bool)
@@ -193,6 +196,9 @@ func (m *Manager) abandon(ctx context.Context, in Input) (Result, error) {
 // opposed to one the plugin deleted (closed_channel_action, retention).
 const deletedInDiscord = "channel was deleted in Discord"
 
+// atCapacity is the record error at Discord's 500-channel server limit.
+const atCapacity = "the server reached Discord's 500-channel limit"
+
 // MarkDeleted records that Discord deleted the channel. Its access state
 // goes with it: a recreated channel starts fresh.
 func MarkDeleted(rec store.Channel, now time.Time) store.Channel {
@@ -243,28 +249,68 @@ type placement struct {
 	m        *Manager
 	guild    store.Guild
 	channels []*discordgo.Channel
-	// full holds categories Discord refused as full during this placement:
-	// the listing omits children the bot cannot see, which Discord counts.
-	full map[string]bool
+	now      time.Time
+}
+
+// refusal is a category Discord refused as full while the listing showed
+// listed children: the listing omits children the bot cannot see, which
+// Discord counts.
+type refusal struct {
+	listed int
+	at     time.Time
+}
+
+// CategoryRefusals remembers refused categories across placements; the
+// caller keeps one per process and guards it with the category lock.
+type CategoryRefusals map[string]refusal
+
+// refusalTTL bounds how long a refused category is skipped while its
+// listing is unchanged (a hidden child may have been deleted meanwhile).
+const refusalTTL = time.Hour
+
+// refused reports a category Discord recently refused as full, unless its
+// listing has fewer children since.
+func (p *placement) refused(id string, listed int) bool {
+	r, ok := p.m.Refusals[id]
+	if ok && (listed < r.listed || p.now.Sub(r.at) >= refusalTTL) {
+		delete(p.m.Refusals, id)
+		return false
+	}
+	return ok
 }
 
 // tryParents runs op on a category with room, moving on to the next one
-// (or a new rollover category) while Discord answers that it is full.
+// (or a new rollover category) while Discord answers that it is full. The
+// refusal is remembered across placements, so later ones skip the
+// category instead of paying the refused call again.
 func (p *placement) tryParents(ctx context.Context, workspaceID string, archive bool, op func(parent string) error) error {
-	for range 5 {
+	if p.m.Refusals == nil {
+		p.m.Refusals = CategoryRefusals{}
+	}
+	// Every stored category can be refused once, then a rollover is made.
+	for range len(p.guild.TaskCategoryIDs) + len(p.guild.ArchiveCategoryIDs) + 2 {
 		parent, err := p.categoryWithRoom(ctx, workspaceID, archive)
 		if err != nil {
 			return err
 		}
-		if err := op(parent); !discordapi.IsParentFull(err) || p.full[parent] {
+		listed := p.listed(parent)
+		if err := op(parent); !discordapi.IsParentFull(err) || p.refused(parent, listed) {
 			return err
 		}
-		if p.full == nil {
-			p.full = map[string]bool{}
-		}
-		p.full[parent] = true
+		p.m.Refusals[parent] = refusal{listed: listed, at: p.now}
 	}
 	return errors.New("every category Discord offered was full")
+}
+
+// listed counts a category's children in the listing.
+func (p *placement) listed(id string) int {
+	n := 0
+	for _, c := range p.channels {
+		if c.ParentID == id {
+			n++
+		}
+	}
+	return n
 }
 
 // place locks category selection, refreshes the guild record, lists the
@@ -285,7 +331,7 @@ func (m *Manager) place(ctx context.Context, in Input, fn func(p *placement) err
 	if err != nil {
 		return fmt.Errorf("listing channels: %w", err)
 	}
-	return fn(&placement{m: m, guild: g, channels: channels})
+	return fn(&placement{m: m, guild: g, channels: channels, now: in.Now})
 }
 
 func workspaceOf(in Input) string {
@@ -365,7 +411,7 @@ func (m *Manager) create(ctx context.Context, in Input) (Result, error) {
 	rec.Creation, rec.ChannelID = nil, ""
 	switch {
 	case discordapi.HasCode(err, discordapi.CodeMaxGuildChannels):
-		rec.Status, rec.LastError = store.StatusCapacityBlocked, "the server reached Discord's 500-channel limit"
+		rec.Status, rec.LastError = store.StatusCapacityBlocked, atCapacity
 		if prev.Status != store.StatusCapacityBlocked && m.Note != nil {
 			m.Note(ctx, in.Guild, fmt.Sprintf("Cannot create a channel for %s: the server has 500 channels. Delete archived channels or lower the archive retention; the plugin retries every 5 minutes.", label(in.Task)))
 		}
@@ -468,6 +514,22 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 			return err
 		})
 	})
+	if discordapi.HasCode(err, discordapi.CodeMaxGuildChannels) {
+		// No category can be added at the server's 500-channel limit.
+		if !archive {
+			if rec.LastError != atCapacity && m.Note != nil {
+				m.Note(ctx, in.Guild, fmt.Sprintf("Cannot reopen the channel of %s: the server has 500 channels. Delete archived channels or lower the archive retention; the plugin retries every 5 minutes.", label(in.Task)))
+			}
+			rec.LastError, rec.UpdatedAt = atCapacity, in.Now
+			return Result{Rec: rec, Changed: true}, nil
+		}
+		// Archive in place: read-only where it is, so the closed task's
+		// channel stops taking messages.
+		_, err = m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: provision.ReadOnlyOverwrites(m.roles(in.Guild))})
+		if err == nil && m.Note != nil {
+			m.Note(ctx, in.Guild, fmt.Sprintf("Archived the channel of %s where it is: the server has 500 channels, so no archive category can be added.", label(in.Task)))
+		}
+	}
 	if err != nil {
 		if discordapi.IsGone(err) {
 			return Result{Rec: MarkDeleted(rec, in.Now), Changed: true}, nil
@@ -480,6 +542,7 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 	}
 	// The move worked, so the bot has access (again).
 	rec.RolesKey, rec.UpdatedAt, rec.CloseRequestedAt, rec.AccessLostAt = RolesKey(in.Guild), in.Now, time.Time{}, time.Time{}
+	rec.LastError = ""
 	if !archive {
 		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusActive, time.Time{}, time.Time{}
 		rec.Opens++ // prompts closed on archive are posted again under new nonces
@@ -535,7 +598,7 @@ func (p *placement) categoryWithRoom(ctx context.Context, workspaceID string, ar
 		}
 	}
 	for _, id := range kept {
-		if isCategory[id] && !p.full[id] && counts[id] < CategoryCapacity {
+		if isCategory[id] && counts[id] < CategoryCapacity && !p.refused(id, counts[id]) {
 			if len(kept) == len(ids) {
 				return id, nil
 			}
@@ -569,6 +632,9 @@ func (p *placement) saveCategories(ctx context.Context, workspaceID string, arch
 }
 
 func label(t *pluginsdk.Task) string {
+	if t == nil {
+		return "a task deleted in Kandev"
+	}
 	if t.Identifier != "" {
 		return t.Identifier + " " + fmt.Sprintf("%q", t.Title)
 	}

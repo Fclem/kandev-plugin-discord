@@ -316,3 +316,12 @@
 - When Discord refuses a channel because its category is full (it counts
   channels the bot cannot see), the plugin uses the next category or opens
   a new one instead of retrying the full category forever.
+
+### Fixed (adversarial review round 32)
+
+- A category Discord refused as full is skipped by later channels for an
+  hour (or until it lists fewer channels), and any number of full
+  categories still leaves room to open a new one.
+- At Discord's 500-channel server limit, a closed task's channel is made
+  read-only where it is, with a note, instead of staying writable; a
+  reopen that cannot find room says so once.

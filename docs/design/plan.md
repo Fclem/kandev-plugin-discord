@@ -402,6 +402,11 @@ Wave 7:
   Form Body field codes; a create or move refused with
   `CHANNEL_PARENT_MAX_CHANNELS` marks that category full for the placement
   and retries in the next one or a new rollover category (`tryParents`).
+- Adversarial review round 32 (2 findings) fixed: refusals are kept per
+  process (`channels.CategoryRefusals`, one-hour TTL, cleared when the
+  listing shrinks) and `tryParents` allows one attempt per stored category
+  plus a rollover; a 30013 during archive archives in place (read-only
+  overwrites, one note), during reopen posts one note.
 
 ## Risks
 

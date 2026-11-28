@@ -338,3 +338,60 @@ func TestHiddenChildCountsAgainstCategoryCapacity(t *testing.T) {
 	assert.NotEqual(t, full, parent, "placed outside the full category")
 	assert.Equal(t, provision.TaskCategoryName+" 2", f.api.Channels[parent].Name)
 }
+
+func fillWithOneHidden(f *fixture, parent string) {
+	for i := range CategoryCapacity {
+		ch := f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: parent, Type: discordgo.ChannelTypeGuildText})
+		if i == 0 {
+			f.api.Hidden[ch.ID] = true
+		}
+	}
+}
+
+// A category Discord refused as full is skipped by later placements, and
+// any number of refused categories still leaves room for a rollover.
+func TestRefusedCategoriesAreRememberedAndNeverBlockCreation(t *testing.T) {
+	f := newFixture(t)
+	ids := []string{f.guild.TaskCategoryIDs[0]}
+	for range 5 {
+		c := f.api.AddChannel(&discordgo.Channel{GuildID: guildID, Name: provision.TaskCategoryName, Type: discordgo.ChannelTypeGuildCategory})
+		ids = append(ids, c.ID)
+	}
+	f.guild.TaskCategoryIDs = ids
+	for _, id := range ids {
+		fillWithOneHidden(f, id)
+	}
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	require.Equal(t, store.StatusActive, res.Rec.Status)
+
+	f.api.ResetCalls()
+	t2 := &pluginsdk.Task{ID: "t2", WorkspaceID: "ws", Identifier: "KAN-43", Title: "Other", State: "IN_PROGRESS"}
+	res, err = f.run(t2, store.Channel{})
+	require.NoError(t, err)
+	require.Equal(t, store.StatusActive, res.Rec.Status)
+	assert.Len(t, f.api.CallsTo("GuildChannelCreate"), 1, "no refused call for known-full categories")
+}
+
+// At the server's 500-channel limit no archive category can be added: a
+// closed task's channel is archived where it is (read-only), with a note.
+func TestArchiveAtServerCapacityHappensInPlace(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	for range CategoryCapacity {
+		f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: f.guild.ArchiveCategoryIDs[0], Type: discordgo.ChannelTypeGuildText})
+	}
+	closed := task()
+	at := "2026-11-25T12:00:00Z"
+	closed.ArchivedAt = &at
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	assert.Equal(t, store.StatusArchived, res.Rec.Status)
+	ch := f.api.Channels[res.Rec.ChannelID]
+	assert.True(t, provision.SameOverwrites(ch.PermissionOverwrites, provision.ReadOnlyOverwrites(provision.RolesOf(f.guild, botID))), "read-only")
+	require.Len(t, f.notes, 1)
+	assert.Contains(t, f.notes[0], "500 channels")
+}

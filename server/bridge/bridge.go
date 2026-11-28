@@ -12,6 +12,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"kandev-plugin-discord/server/channels"
 	"kandev-plugin-discord/server/commands"
 	"kandev-plugin-discord/server/config"
 	"kandev-plugin-discord/server/discordapi"
@@ -86,6 +87,9 @@ type Bridge struct {
 	// provisioning registers them again, and a pass that a departure
 	// overtook does not end the hold.
 	departures map[string]int
+	// refusals are categories Discord refused as full (guarded by
+	// categoryMu, see channels.Manager.Refusals).
+	refusals channels.CategoryRefusals
 }
 
 // New returns an idle bridge; Run starts the gateway. The scheduler exists
@@ -110,6 +114,7 @@ func New(d Deps) *Bridge {
 		notices:       map[string]*guildNotices{},
 		provisionedAt: map[string]time.Time{},
 		departures:    map[string]int{},
+		refusals:      channels.CategoryRefusals{},
 		// A routine reconnect takes seconds; only a longer outage is noted.
 		downNoticeDelay: time.Minute,
 	}
