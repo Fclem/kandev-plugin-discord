@@ -69,9 +69,11 @@ type Bridge struct {
 	sessionTasks map[string]string    // session → task
 	steps        map[string]stepCache // workflow → step names
 	// readyGen counts READY events; caughtUp records, per channel, the
-	// generation whose missed messages were delivered.
-	readyGen int
-	caughtUp map[string]int
+	// generation whose missed messages were delivered, or a unique
+	// negative mark (markCatchUp) when the channel must catch up again.
+	readyGen     int
+	caughtUp     map[string]int
+	catchUpMarks int
 	// notices is the lifecycle notice state per guild (notices.go).
 	notices map[string]*guildNotices
 	// provisionedAt is each workspace's last successful provisioning; it

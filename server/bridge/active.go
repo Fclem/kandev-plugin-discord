@@ -53,7 +53,10 @@ func (b *Bridge) syncActive(ctx context.Context, task *pluginsdk.Task, rec store
 	next, retry := res.Rec, res.Retry
 	if !reflect.DeepEqual(next, rec) {
 		if err := b.st.PutChannel(ctx, next, next.ChannelID); err != nil {
+			// What was posted is not recorded: retry while Discord's nonce
+			// window still returns those posts instead of duplicating them.
 			log.Printf("discord: task %s: saving channel record: %v", task.ID, err)
+			b.kickAfter(task.ID, flushRetry)
 		}
 	}
 	if discordapi.HasCode(err, discordapi.CodeUnknownChannel) {
@@ -76,7 +79,10 @@ func (b *Bridge) syncActive(ctx context.Context, task *pluginsdk.Task, rec store
 	}
 	poster := &prompts.Poster{API: b.api, Host: b.host, Store: b.st, TaskURL: b.cfg.TaskURL, Now: b.now}
 	if err := poster.Sync(ctx, task, next, sessions); err != nil {
+		// Retried soon for the same reason: a prompt posted but not
+		// recorded is found again through its nonce.
 		log.Printf("discord: task %s: prompts: %v", task.ID, err)
+		b.kickAfter(task.ID, flushRetry)
 	}
 	if b.cfg.LiveUpdateInterval > 0 && anyRunning(sessions) {
 		b.kickAfter(task.ID, b.cfg.LiveUpdateInterval)

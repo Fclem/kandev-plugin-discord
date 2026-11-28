@@ -53,15 +53,11 @@ func (b *Bridge) onMessageCreate(_ context.Context, m *discordgo.MessageCreate) 
 		return
 	}
 	if _, _, ok := b.guildByID(m.GuildID); !ok {
-		if _, bound := b.cfg.BindingForGuild(m.GuildID); bound {
-			// Provisioning is pending (first start, or roles unknown after
-			// a failed role change): the channel catches up from its saved
-			// cursor before its next live message, and on the reconcile
-			// that follows provisioning.
-			b.mu.Lock()
-			b.caughtUp[m.ChannelID] = -1
-			b.mu.Unlock()
-		}
+		// Provisioning is pending (first start, or roles unknown after a
+		// failed role change): the channel catches up from its saved
+		// cursor before its next live message, and on the reconcile that
+		// follows provisioning.
+		b.holdMessage(m.GuildID, m.ChannelID)
 		return
 	}
 	if !b.events.add("msg:" + m.ID) {
@@ -88,6 +84,11 @@ func (b *Bridge) onMessageCreate(_ context.Context, m *discordgo.MessageCreate) 
 					_, err = b.inboundHandler(guild).Handle(ctx, rec, msg)
 				}
 			}
+			if err == nil && !ok {
+				// The workspace may have been held since the message was
+				// queued: it is caught up from history once provisioned.
+				b.holdMessage(msg.GuildID, msg.ChannelID)
+			}
 			if err != nil {
 				// The cursor stayed before this message; later messages must
 				// not move it past, so the channel catches up from it first.
@@ -96,6 +97,26 @@ func (b *Bridge) onMessageCreate(_ context.Context, m *discordgo.MessageCreate) 
 			}
 		})
 	})
+}
+
+// holdMessage notes a message of a bound guild that is not provisioned
+// (held): the channel must catch up before its next live message.
+func (b *Bridge) holdMessage(guildID, channelID string) {
+	if _, _, ok := b.guildByID(guildID); ok {
+		return
+	}
+	if _, bound := b.cfg.BindingForGuild(guildID); bound {
+		b.markCatchUp(channelID)
+	}
+}
+
+// markCatchUp makes a channel catch up before its next live message. The
+// mark is unique, so a catch-up already running does not clear it.
+func (b *Bridge) markCatchUp(channelID string) {
+	b.mu.Lock()
+	b.catchUpMarks++
+	b.caughtUp[channelID] = -b.catchUpMarks
+	b.mu.Unlock()
 }
 
 // activeRecord returns a task's record when it is the active channel of
@@ -122,7 +143,7 @@ func (b *Bridge) activeRecord(ctx context.Context, taskID, channelID, guildID st
 // whether live delivery may proceed.
 func (b *Bridge) ensureCaughtUp(ctx context.Context, rec store.Channel, guild store.Guild, until string) bool {
 	b.mu.Lock()
-	gen := b.readyGen
+	gen, mark := b.readyGen, b.caughtUp[rec.ChannelID]
 	b.mu.Unlock()
 	if !b.needsCatchUp(rec.ChannelID) {
 		return true
@@ -140,8 +161,12 @@ func (b *Bridge) ensureCaughtUp(ctx context.Context, rec store.Channel, guild st
 		return false
 	}
 	b.mu.Lock()
-	b.caughtUp[rec.ChannelID] = gen
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	// A mark set while this ran (a message held meanwhile) stays: the next
+	// live message catches up first.
+	if b.caughtUp[rec.ChannelID] == mark {
+		b.caughtUp[rec.ChannelID] = gen
+	}
 	return true
 }
 
@@ -149,9 +174,7 @@ func (b *Bridge) ensureCaughtUp(ctx context.Context, rec store.Channel, guild st
 // further live message, and schedules that catch-up (the reconcile also
 // runs it).
 func (b *Bridge) retryCatchUp(channelID string) {
-	b.mu.Lock()
-	b.caughtUp[channelID] = -1
-	b.mu.Unlock()
+	b.markCatchUp(channelID)
 	b.timers.after("catchup:"+channelID, catchUpRetry, func() {
 		b.sched.Do("chan:"+channelID, func(ctx context.Context) {
 			ix, found, err := b.st.ChannelIndex(ctx, channelID)

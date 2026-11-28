@@ -216,9 +216,7 @@ func (b *Bridge) accessRetryPoint(workspaceID string) time.Time {
 // message: messages posted meanwhile stay in its history. #kandev-status
 // says so once per outage.
 func (b *Bridge) lostAccess(ctx context.Context, rec store.Channel, previousChannelID string, g store.Guild, err error) {
-	b.mu.Lock()
-	b.caughtUp[rec.ChannelID] = -1
-	b.mu.Unlock()
+	b.markCatchUp(rec.ChannelID)
 	first := rec.AccessLostAt.IsZero()
 	if first {
 		rec.AccessLostAt = b.now()
@@ -322,9 +320,7 @@ func (b *Bridge) ensureIndexed(ctx context.Context, rec store.Channel) {
 		return
 	}
 	if rec.Status == store.StatusActive {
-		b.mu.Lock()
-		b.caughtUp[rec.ChannelID] = -1
-		b.mu.Unlock()
+		b.markCatchUp(rec.ChannelID)
 		b.catchUp(rec.TaskID, rec.ChannelID)
 	}
 }

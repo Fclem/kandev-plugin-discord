@@ -205,3 +205,13 @@
   the past and deleted every archived channel.
 - A subtask channel's topic is left alone when its parent task cannot be
   read, instead of being rewritten without "subtask of".
+
+### Fixed (adversarial review round 16)
+
+- A Discord message already queued when a workspace's provisioning failed
+  is delivered once provisioning succeeds, instead of being skipped.
+- A "Kandev Tasks 2" (or archive) category whose record could not be
+  saved is adopted by name instead of being forgotten and created twice.
+- When posting succeeded but saving the record of the post failed, the
+  task is re-synced within a minute, so the card or prompt is not posted
+  twice.

@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -185,30 +187,57 @@ func ensureRole(ctx context.Context, api discordapi.API, guildID string, roles [
 	return created.ID, nil
 }
 
-// ensureCategories keeps the stored categories that still exist (rollover
-// categories included), or finds or creates the first one, and corrects
-// their overwrites.
+// ensureCategories keeps the stored categories that still exist, or finds
+// or creates the first one, and corrects their overwrites. Rollover
+// categories ("<name> 2", …) the record lacks (their record write failed)
+// are adopted by name, so they are neither forgotten nor created twice.
 func ensureCategories(ctx context.Context, api discordapi.API, guildID string, channels []*discordgo.Channel, stored []string, name string, want []*discordgo.PermissionOverwrite) ([]string, error) {
 	var kept []string
+	keep := func(ch *discordgo.Channel) error {
+		if err := fixOverwrites(ctx, api, ch, want); err != nil {
+			return err
+		}
+		kept = append(kept, ch.ID)
+		return nil
+	}
+	isCategory := func(c *discordgo.Channel) bool { return c.Type == discordgo.ChannelTypeGuildCategory }
 	for _, id := range stored {
-		if ch := find(channels, func(c *discordgo.Channel) bool { return c.ID == id && c.Type == discordgo.ChannelTypeGuildCategory }); ch != nil {
-			if err := fixOverwrites(ctx, api, ch, want); err != nil {
+		if ch := find(channels, func(c *discordgo.Channel) bool { return c.ID == id && isCategory(c) }); ch != nil {
+			if err := keep(ch); err != nil {
 				return nil, err
 			}
-			kept = append(kept, id)
+		}
+	}
+	if len(kept) == 0 {
+		if ch := find(channels, func(c *discordgo.Channel) bool { return c.Name == name && isCategory(c) }); ch != nil {
+			if err := keep(ch); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, ch := range channels {
+		if isCategory(ch) && isRollover(ch.Name, name) && !slices.Contains(kept, ch.ID) {
+			if err := keep(ch); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(kept) > 0 {
 		return kept, nil
-	}
-	if ch := find(channels, func(c *discordgo.Channel) bool { return c.Name == name && c.Type == discordgo.ChannelTypeGuildCategory }); ch != nil {
-		return []string{ch.ID}, fixOverwrites(ctx, api, ch, want)
 	}
 	ch, err := CreateCategory(ctx, api, guildID, name, want)
 	if err != nil {
 		return nil, err
 	}
 	return []string{ch.ID}, nil
+}
+
+// isRollover reports a rollover category name: base, a space, and a
+// number from 2.
+func isRollover(name, base string) bool {
+	rest, ok := strings.CutPrefix(name, base+" ")
+	n, err := strconv.Atoi(rest)
+	return ok && err == nil && n >= 2 && strconv.Itoa(n) == rest
 }
 
 // CreateCategory creates one category with overwrites.

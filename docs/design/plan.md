@@ -338,6 +338,12 @@ Wave 7:
   overlong retention keeps the channel instead of overflowing its deadline;
   a parent read error other than NotFound skips the subtask's rename and
   topic update.
+- Adversarial review round 15: no findings.
+- Adversarial review round 16 (3 findings) fixed: catch-up marks are
+  unique, so a message held while queued or during a catch-up is caught up
+  later; provisioning adopts unrecorded rollover categories by name; a
+  failed record or prompt write after a post re-syncs the task after
+  `flushRetry`.
 
 ## Risks
 

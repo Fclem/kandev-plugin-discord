@@ -1102,3 +1102,127 @@ func TestTransientParentReadKeepsTheSubtaskTopic(t *testing.T) {
 	assert.Empty(t, h.api.CallsTo("ChannelEdit"), "transient parent read edited the channel")
 	assert.Contains(t, h.api.Channels[rec.ChannelID].Topic, "subtask of KAN-1")
 }
+
+// A live message already queued when the workspace becomes held (role
+// write failed) is caught up from history once provisioning succeeds,
+// before a later live message moves the cursor past it.
+func TestMessageQueuedWhenTheWorkspaceIsHeldIsCaughtUpLater(t *testing.T) {
+	h := newHarness(t)
+	flaky := h.withFlakyStore()
+	h.addTask("1", "Fix login")
+	h.ready(t)
+	rec := h.channel(t, "1")
+	ctx := context.Background()
+	author := &discordgo.User{ID: "500000000000000001", Username: "alice"}
+	g, _ := h.b.guild(wsID)
+	h.api.Members[author.ID] = &discordgo.Member{Roles: []string{g.OperatorRoleID}}
+	h.b.ensureCaughtUp(ctx, rec, g, "")
+	send := func(text string, at time.Duration) {
+		stored := h.api.AddMessage(&discordgo.Message{ID: snowflakeAt(h.clock.Add(at)), ChannelID: rec.ChannelID, GuildID: guildID, Content: text, Author: author})
+		live := *stored
+		live.Member = h.api.Members[author.ID]
+		h.b.onMessageCreate(ctx, &discordgo.MessageCreate{Message: &live})
+	}
+
+	// The task queue is busy (a long sync), so m1 waits on its channel queue.
+	release, started := make(chan struct{}), make(chan struct{})
+	h.b.sched.Do("1", func(context.Context) { close(started); <-release })
+	<-started
+	send("m1", -2*time.Minute) // the workspace is provisioned: m1 is queued
+
+	// Meanwhile the operator role is recreated and its write fails: held.
+	for i, r := range h.api.Roles[guildID] {
+		if r.ID == g.OperatorRoleID {
+			h.api.Roles[guildID] = append(h.api.Roles[guildID][:i], h.api.Roles[guildID][i+1:]...)
+			break
+		}
+	}
+	flaky.key = "workspace/" + wsID + "/guild"
+	flaky.fail = flaky.count.Load() + 1
+	h.b.reconcileAll()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, ok := h.b.guild(wsID); !ok {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "workspace never held")
+	}
+	close(release)
+	h.wait()
+
+	for _, r := range h.api.Roles[guildID] {
+		if r.Name == "Kandev Operator" {
+			h.api.Members[author.ID] = &discordgo.Member{Roles: []string{r.ID}}
+		}
+	}
+	h.b.reconcileAll() // provisions again
+	h.wait()
+	_, ok := h.b.guild(wsID)
+	require.True(t, ok)
+	send("m2", -time.Minute)
+	h.wait()
+	var texts []string
+	for _, s := range h.host.Sent {
+		texts = append(texts, s.Text)
+	}
+	assert.Equal(t, []string{"alice (Discord): m1", "alice (Discord): m2"}, texts)
+	var reacted []any
+	for _, c := range h.api.CallsTo("ReactionAdd") {
+		reacted = append(reacted, c.Args[1])
+	}
+}
+
+// A rollover category whose guild-record write failed is adopted by name
+// on the next provisioning instead of being forgotten and created twice.
+func TestRolloverCategorySurvivesAFailedGuildWrite(t *testing.T) {
+	h := newHarness(t)
+	flaky := h.withFlakyStore()
+	h.ready(t)
+	g, _ := h.b.guild(wsID)
+	for range 50 {
+		h.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: g.TaskCategoryIDs[0]})
+	}
+	flaky.key = "workspace/" + wsID + "/guild"
+	flaky.fail = flaky.count.Load() + 1 // the rollover's guild write fails
+	h.addTask("1", "One")
+	h.reconcile(t) // creates "Kandev Tasks 2"; its record write fails; the task sync fails
+	h.reconcile(t) // channel 1 created in "Kandev Tasks 2" (memory record)
+	require.Equal(t, store.StatusActive, h.channel(t, "1").Status)
+
+	h.b.reconcileAll() // periodic re-provisioning reloads the stored record
+	h.wait()
+	g, _ = h.b.guild(wsID)
+	for range 49 { // fill the first rollover category too? no: add another task
+	}
+	h.addTask("2", "Two")
+	h.reconcile(t)
+	n := 0
+	for _, ch := range h.api.GuildChannelList(guildID) {
+		if ch.Name == "Kandev Tasks 2" {
+			n++
+		}
+	}
+	assert.Equal(t, 1, n, "one rollover category")
+	g, _ = h.b.guild(wsID)
+	assert.Len(t, g.TaskCategoryIDs, 2)
+}
+
+// When the record write that stores a just-posted card fails, the task is
+// re-synced within Discord's nonce window, which returns the same card.
+func TestFailedRecordWriteAfterCardPostIsRetriedSoon(t *testing.T) {
+	h := newHarness(t)
+	flaky := h.withFlakyStore()
+	h.ready(t)
+	h.addTask("1", "Idle task")
+	flaky.key = "task/1/channel"
+	// writes: 1 intent, 2 after creation, 3 syncActive's save of the card
+	flaky.fail = flaky.count.Load() + 3
+	h.event(t, "e1", "task.created", map[string]any{"task_id": "1"})
+	rec := h.channel(t, "1")
+	require.Equal(t, store.StatusActive, rec.Status)
+	require.Empty(t, rec.CardMessageID, "the card's record write failed")
+	require.NotEmpty(t, h.api.SentMessages(rec.ChannelID), "the card was posted")
+	h.b.timers.mu.Lock()
+	_, armed := h.b.timers.set["sync:1"]
+	h.b.timers.mu.Unlock()
+	assert.True(t, armed, "a re-sync within the nonce window is scheduled")
+}
