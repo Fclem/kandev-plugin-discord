@@ -3,6 +3,7 @@ package prompts
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,4 +206,64 @@ func TestOfficeStageAndRunningSessionsPostNoStepPrompt(t *testing.T) {
 	}
 	f.sync(t, pluginsdk.Session{ID: "s1", State: "WAITING_FOR_INPUT"}, pluginsdk.Session{ID: "s2", State: "RUNNING"})
 	assert.Empty(t, f.api.SentMessages(f.rec.ChannelID))
+}
+
+// failDeleteOnce fails the next state delete.
+type failDeleteOnce struct {
+	*store.MemoryHost
+	fail bool
+}
+
+func (h *failDeleteOnce) DeleteState(ctx context.Context, scope, scopeID, key string) error {
+	if h.fail {
+		h.fail = false
+		return assert.AnError
+	}
+	return h.MemoryHost.DeleteState(ctx, scope, scopeID, key)
+}
+
+// Agent text carrying the outcome separator cannot make a pending prompt
+// look resolved: posted text has no zero-width space, and the resolution
+// removes the buttons and shows the outcome.
+func TestSeparatorInAgentTextDoesNotHideTheResolution(t *testing.T) {
+	f := newFixture(t)
+	it := permission("i1", allowReject...)
+	it.Context = "diff:\n\u200b\n+line"
+	f.host.Interactions["i1"] = it
+	f.sync(t)
+	f.host.Interactions["i1"].Status = pluginsdk.InteractionStatusApproved
+	f.sync(t)
+	m := f.api.SentMessages(f.rec.ChannelID)[0]
+	assert.Empty(t, m.Components, "buttons removed")
+	assert.Equal(t, 1, strings.Count(m.Content, resolvedSeparator), "one outcome: %q", m.Content)
+}
+
+// A step prompt resolved before its record could be deleted is replaced,
+// not revived with a live button under its outcome, when the same
+// transition awaits approval again; no button outlives its prompt.
+func TestResolvedStepPromptIsNotRevived(t *testing.T) {
+	f := newFixture(t)
+	h := &failDeleteOnce{MemoryHost: store.NewMemoryHost()}
+	f.st = store.New(h)
+	f.p.Store = f.st
+	awaiting, version := true, "v1"
+	f.host.StepFn = func(q pluginsdk.ExactStepApprovalQuery) (pluginsdk.StepApproval, error) {
+		return pluginsdk.StepApproval{Awaiting: awaiting, FromStepID: "a", FromStepName: "A", ToStepID: "b", ResourceVersion: version}, nil
+	}
+	idle := pluginsdk.Session{ID: "s1"}
+	f.sync(t, idle)
+	awaiting = false
+	h.fail = true
+	require.Error(t, f.p.Sync(context.Background(), f.task, f.rec, []pluginsdk.Session{idle}))
+	awaiting, version = true, "v2"
+	f.sync(t, idle)
+	sent := f.api.SentMessages(f.rec.ChannelID)
+	require.Len(t, sent, 2, "a fresh prompt for the new visit")
+	assert.Empty(t, sent[0].Components, "the resolved prompt keeps no button")
+	assert.NotEmpty(t, sent[1].Components)
+	awaiting = false
+	f.sync(t, idle)
+	for _, m := range f.api.SentMessages(f.rec.ChannelID) {
+		assert.Empty(t, m.Components)
+	}
 }

@@ -352,6 +352,11 @@ Wave 7:
   an error when the prompt cannot be read, treats a prompt missing from
   the read as deleted, and skips one that already carries the outcome
   separator (a zero-width-space line), so retries are idempotent.
+- Adversarial review round 19 (2 findings) fixed: posted prompt text has
+  its zero-width spaces removed, so only `Resolve` writes the separator; a
+  prompt that has the separator but still has buttons gets them removed;
+  the step refresh reads the prompt and replaces a resolved one with a new
+  post.
 
 ## Risks
 

@@ -168,13 +168,13 @@ func (p *Poster) render(task *pluginsdk.Task, it pluginsdk.Interaction) *discord
 		if url != "" {
 			text += ": " + url
 		}
-		return &discordgo.MessageSend{Content: truncate(text+"\n"+questionSummary(it), maxPromptLength)}
+		return &discordgo.MessageSend{Content: truncate(unmarked(text+"\n"+questionSummary(it)), maxPromptLength)}
 	}
 	text := "🔐 **Permission request:** " + strings.TrimSpace(it.Title)
 	if c := strings.TrimSpace(it.Context); c != "" {
 		text += "\n" + c
 	}
-	text = truncate(text, maxPromptLength)
+	text = truncate(unmarked(text), maxPromptLength)
 	var buttons []discordgo.MessageComponent
 	for i, opt := range it.Options {
 		if i == maxButtons {
@@ -289,29 +289,51 @@ func (p *Poster) Close(ctx context.Context, taskID, channelID string) error {
 
 // resolvedSeparator separates a prompt from its outcome. It renders as the
 // blank line it looks like; its zero-width space marks the prompt resolved.
+// Posted prompt text never carries a zero-width space (unmarked), so only
+// Resolve writes the separator.
 const resolvedSeparator = "\n\u200b\n"
 
-// Resolve appends an outcome to a prompt and removes its buttons. It
-// returns an error only when the prompt may still show live buttons; a
-// message or channel Discord no longer has counts as resolved, and so does
-// a prompt that already has an outcome (its record write failed after the
-// edit), so a retry never appends a second one.
-func (p *Poster) Resolve(ctx context.Context, channelID, messageID, outcome string) error {
+// unmarked removes zero-width spaces from posted prompt text.
+func unmarked(text string) string { return strings.ReplaceAll(text, "\u200b", "") }
+
+// resolved reports a prompt that already shows its outcome.
+func resolved(m *discordgo.Message) bool { return strings.Contains(m.Content, resolvedSeparator) }
+
+// readPrompt returns a prompt message, or nil when Discord no longer has it.
+func (p *Poster) readPrompt(ctx context.Context, channelID, messageID string) (*discordgo.Message, error) {
 	msgs, err := p.API.ChannelMessages(ctx, channelID, 1, prevID(messageID))
 	switch {
 	case discordapi.IsGone(err):
-		return nil
+		return nil, nil
 	case err != nil:
-		// Without the prompt's text the edit would erase it.
-		return fmt.Errorf("reading prompt %s: %w", messageID, err)
+		return nil, fmt.Errorf("reading prompt %s: %w", messageID, err)
 	case len(msgs) == 0 || msgs[0].ID != messageID:
-		return nil // deleted
-	case strings.Contains(msgs[0].Content, resolvedSeparator):
+		return nil, nil // deleted
+	}
+	return msgs[0], nil
+}
+
+// Resolve appends an outcome to a prompt and removes its buttons. It
+// returns an error only when the prompt may still show live buttons; a
+// message or channel Discord no longer has counts as resolved. A prompt
+// that already shows an outcome (its record write failed after the edit)
+// gets no second one, only its buttons removed if it has any. A prompt that
+// cannot be read is left alone: the edit would erase its text.
+func (p *Poster) Resolve(ctx context.Context, channelID, messageID, outcome string) error {
+	m, err := p.readPrompt(ctx, channelID, messageID)
+	if err != nil || m == nil {
+		return err
+	}
+	empty := []discordgo.MessageComponent{}
+	edit := &discordgo.MessageEdit{Channel: channelID, ID: messageID, Components: &empty}
+	switch {
+	case !resolved(m):
+		content := strings.TrimSpace(truncate(m.Content, maxPromptLength)) + resolvedSeparator + outcome
+		edit.Content = &content
+	case len(m.Components) == 0:
 		return nil
 	}
-	content := strings.TrimSpace(truncate(msgs[0].Content, maxPromptLength)) + resolvedSeparator + outcome
-	empty := []discordgo.MessageComponent{}
-	if _, err := p.API.MessageEdit(ctx, &discordgo.MessageEdit{Channel: channelID, ID: messageID, Content: &content, Components: &empty}); err != nil && !discordapi.IsGone(err) {
+	if _, err := p.API.MessageEdit(ctx, edit); err != nil && !discordapi.IsGone(err) {
 		return fmt.Errorf("updating prompt %s: %w", messageID, err)
 	}
 	return nil
@@ -362,18 +384,23 @@ func (p *Poster) syncStep(ctx context.Context, task *pluginsdk.Task, rec store.C
 		}
 		// Same transition at a new approval state (a later visit, or a
 		// session update): give the prompt a fresh button, silently, so the
-		// old one can no longer approve it.
-		nonce := stepNonce(rec, *awaiting)[:8]
-		buttons := stepButtons(*awaiting, nonce)
-		if _, err := p.API.MessageEdit(ctx, &discordgo.MessageEdit{Channel: rec.ChannelID, ID: current.MessageID, Components: &buttons}); err != nil {
-			if !discordapi.IsGone(err) {
+		// old one can no longer approve it. A prompt that already shows an
+		// outcome (its record outlived the resolution) is replaced instead.
+		m, err := p.readPrompt(ctx, rec.ChannelID, current.MessageID)
+		if err != nil {
+			return err
+		}
+		if m != nil && !resolved(m) {
+			nonce := stepNonce(rec, *awaiting)[:8]
+			buttons := stepButtons(*awaiting, nonce)
+			if _, err := p.API.MessageEdit(ctx, &discordgo.MessageEdit{Channel: rec.ChannelID, ID: current.MessageID, Components: &buttons}); err == nil {
+				current.ResourceVersion, current.Nonce = awaiting.ResourceVersion, nonce
+				return p.Store.PutStepApproval(ctx, task.ID, current)
+			} else if !discordapi.IsGone(err) {
 				return fmt.Errorf("refreshing step approval: %w", err)
 			}
-			// The prompt is gone: forget it and post a new one below.
-		} else {
-			current.ResourceVersion, current.Nonce = awaiting.ResourceVersion, nonce
-			return p.Store.PutStepApproval(ctx, task.ID, current)
 		}
+		// Gone or resolved: forget it and post a new one below.
 	} else if posted {
 		if err := p.Resolve(ctx, rec.ChannelID, current.MessageID, "⏹️ No longer pending."); err != nil {
 			return err
@@ -391,7 +418,7 @@ func (p *Poster) syncStep(ctx context.Context, task *pluginsdk.Task, rec store.C
 	if awaiting.ToStepName != "" {
 		text += fmt.Sprintf(" → **%s**", awaiting.ToStepName)
 	}
-	text += ". Approve to move on, or post a message to request changes."
+	text = unmarked(text + ". Approve to move on, or post a message to request changes.")
 	nonce := stepNonce(rec, *awaiting)
 	msg, err := p.API.MessageSendOnce(ctx, rec.ChannelID, &discordgo.MessageSend{Content: text, Components: stepButtons(*awaiting, nonce[:8])}, nonce)
 	if err != nil {

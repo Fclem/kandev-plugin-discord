@@ -223,3 +223,10 @@
 - A resolved prompt keeps its request text when Discord could not be read
   (the resolution is retried instead), and a retried resolution no longer
   appends a second outcome line.
+
+### Fixed (adversarial review round 19)
+
+- Agent or step text containing a zero-width space can no longer leave a
+  prompt with live buttons after it was answered.
+- A step prompt that was already resolved is replaced by a new prompt when
+  the same step awaits approval again, instead of getting its button back.
