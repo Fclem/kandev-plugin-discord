@@ -3,10 +3,11 @@ name: release
 # Manual releases validate the candidate package before changing main or tags.
 # Pushed release tags run the same checks before GitHub publishes assets.
 #
-# Jobs that run repository or third-party code (Go modules, npm packages, the
-# Kandev packaging tools) only get a read-only token. The jobs holding
-# contents: write (push, release) run none of it: push applies a checked
-# metadata patch with git, release only uploads verified files.
+# Jobs that run repository builds or third-party code (Go modules, npm
+# packages, the Kandev packaging tools) only get a read-only token. The jobs
+# holding contents: write (push, release) run none of it: push recomputes the
+# release metadata from the validated commit with a shell script and git,
+# release only uploads verified files. Nothing prepare produces is committed.
 on:
   push:
     tags:
@@ -45,6 +46,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
+      previous_tag: ${{ steps.version.outputs.previous_tag }}
       base: ${{ steps.version.outputs.base }}
     steps:
       - name: Require main
@@ -163,38 +165,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
-        run: |
-          set -euo pipefail
-          sed -i -E "s/^version: \"[0-9]+\.[0-9]+\.[0-9]+\"$/version: \"$VERSION\"/" manifest.yaml
-          sed -i -E "s/^VERSION := [0-9]+\.[0-9]+\.[0-9]+$/VERSION := $VERSION/" Makefile
-
-          if [ -n "$PREVIOUS_TAG" ]; then RANGE="$PREVIOUS_TAG..HEAD"; else RANGE=HEAD; fi
-          CHANGES="$(git log --no-merges --format='- %s (%h)' "$RANGE")"
-          test -n "$CHANGES" || CHANGES="- Initial release"
-          {
-            echo "# Changelog"
-            echo
-            printf '## [%s] - %s\n\n' "$VERSION" "$(date -u +%F)"
-            echo "### Changed"
-            echo
-            printf '%s\n' "$CHANGES"
-            echo
-            test ! -f CHANGELOG.md || tail -n +2 CHANGELOG.md
-          } > CHANGELOG.md.next
-          mv CHANGELOG.md.next CHANGELOG.md
-          mkdir -p "$RUNNER_TEMP/release-metadata"
-          cp manifest.yaml Makefile CHANGELOG.md "$RUNNER_TEMP/release-metadata/"
-
-      # Uploaded before any repository or third-party code runs, so the
-      # checks below cannot alter what the push job commits.
-      - name: Upload release metadata
-        if: ${{ !inputs.dry_run }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-metadata
-          path: ${{ runner.temp }}/release-metadata/
-          if-no-files-found: error
-          retention-days: 1
+        run: sh scripts/release-metadata.sh "$VERSION" "$PREVIOUS_TAG"
 
       - name: Validate release identity
         if: ${{ !inputs.dry_run }}
@@ -231,32 +202,28 @@ jobs:
     outputs:
       tag: ${{ needs.prepare.outputs.tag }}
     steps:
-      - name: Check out the validated commit
+      - name: Check out the validated commit and release tags
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           path: plugin
           ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Download release metadata
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-metadata
-          path: ${{ runner.temp }}/release-metadata
-
-      - name: Apply and check release metadata
+      - name: Write and check release metadata
         working-directory: plugin
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          METADATA: ${{ runner.temp }}/release-metadata
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
         run: |
           set -euo pipefail
-          cp "$METADATA/manifest.yaml" "$METADATA/Makefile" "$METADATA/CHANGELOG.md" .
-          # Only the version lines of manifest.yaml and Makefile may change.
-          unexpected="$(git diff -U0 -- manifest.yaml Makefile | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' | grep -vE '^[-+](version: "[0-9]+\.[0-9]+\.[0-9]+"|VERSION := [0-9]+\.[0-9]+\.[0-9]+)$' || true)"
-          test -z "$unexpected" || { echo "Unexpected metadata change:" >&2; echo "$unexpected" >&2; exit 1; }
-          grep -qx "version: \"$VERSION\"" manifest.yaml
-          grep -qx "VERSION := $VERSION" Makefile
+          test "$TAG" = "v$VERSION"
+          test -z "$PREVIOUS_TAG" || git rev-parse --verify --quiet "refs/tags/$PREVIOUS_TAG" >/dev/null
+          sh scripts/release-metadata.sh "$VERSION" "$PREVIOUS_TAG"
+          # The version line of manifest.yaml and Makefile, and the
+          # changelog, are the only changes.
+          test "$(git diff --numstat -- manifest.yaml Makefile)" = "$(printf '1\t1\tMakefile\n1\t1\tmanifest.yaml')"
           test -z "$(git status --porcelain -- . ':!manifest.yaml' ':!Makefile' ':!CHANGELOG.md')"
 
       - name: Commit, tag, and push
@@ -278,8 +245,8 @@ jobs:
           export GIT_CONFIG_KEY_1=core.hooksPath
           export GIT_CONFIG_VALUE_1=/dev/null
           test -z "$(git ls-remote --tags origin "refs/tags/$TAG")" || { echo "Tag already exists on origin: $TAG" >&2; exit 1; }
-          git push origin HEAD:main
-          git push origin "$TAG"
+          # Atomic: main and the tag move together or not at all.
+          git push --atomic origin HEAD:main "refs/tags/$TAG"
 
   verify:
     name: Verify the release package

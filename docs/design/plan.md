@@ -371,6 +371,11 @@ Wave 7:
   jobs that run none (`push` applies the metadata snapshot uploaded before
   any check ran and allows only version-line changes; `release` uploads the
   verified files), with git hooks disabled and the token kept off argv.
+- Adversarial review round 24 (2 findings) fixed: the `push` job no longer
+  takes files from `prepare` (an artifact a compromised step could replace,
+  checked by a bypassable filter); it regenerates the metadata from the
+  validated commit and requires exactly one changed line in `manifest.yaml`
+  and `Makefile`; main and the tag are pushed with `--atomic`.
 
 ## Risks
 

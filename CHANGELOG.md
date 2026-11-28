@@ -256,3 +256,11 @@
   with a read-only token. Two separate jobs hold write access and run no
   repository or third-party code: one commits and tags a checked metadata
   snapshot, the other uploads the verified package.
+
+### Fixed (adversarial review round 24)
+
+- The release push job writes the version bump and changelog itself, from
+  the validated commit, with `scripts/release-metadata.sh` (also used by the
+  checks); nothing a build or test produced is committed any more.
+- `main` and the release tag are pushed atomically, so a failed tag push
+  can no longer leave an untagged release commit.
