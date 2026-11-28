@@ -527,3 +527,40 @@ func TestRetentionClearsArchivedInPlace(t *testing.T) {
 	require.Equal(t, store.StatusDeleted, res.Rec.Status)
 	assert.False(t, res.Rec.ArchivedInPlace, "deleted record keeps ArchivedInPlace")
 }
+
+// A reopen blocked at the 500-channel limit is noted; once the task closes
+// again, a later blocked reopen is noted again.
+func TestEachBlockedReopenIsNoted(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	closed := task()
+	at := "2026-11-25T12:00:00Z"
+	closed.ArchivedAt = &at
+	f.now = f.now.Add(time.Minute)
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+	for range CategoryCapacity {
+		f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: f.guild.TaskCategoryIDs[0], Type: discordgo.ChannelTypeGuildText})
+	}
+
+	// Reopened at the limit: blocked, announced.
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(task(), res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+	require.Len(t, f.notes, 1)
+
+	// Closed again; days later reopened, still at the limit.
+	f.now = f.now.Add(time.Minute)
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	f.now = f.now.Add(72 * time.Hour)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(task(), res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+	assert.Len(t, f.notes, 2, "the second blocked reopen is not announced")
+}

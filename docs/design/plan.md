@@ -414,6 +414,11 @@ Wave 7:
 - Adversarial review round 34 (1 finding) fixed: `ArchivedInPlace` is
   cleared by `MarkDeleted`, `remove`, and a new channel; `move` only trusts
   it for an archived record.
+- Adversarial review round 35 (2 findings) fixed: `move` saves the record
+  with an unknown `RolesKey` before changing Discord, and Sync moves a
+  record with an unknown `RolesKey` for its status (`converge`); a failed
+  record write after a sync kicks a retry; a closed task clears a capacity
+  block (`capacity_blocked` becomes `deleted`, `atCapacity` is cleared).
 
 ## Risks
 

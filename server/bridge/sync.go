@@ -49,6 +49,7 @@ func (b *Bridge) channelManager(workspaceID string) *channels.Manager {
 		API: b.api, Config: b.cfg, BotUserID: b.botID(), RetryPoint: b.accessRetryPoint(workspaceID),
 		CategoryLock: &b.categoryMu, Refusals: b.refusals, CurrentGuild: b.guild,
 		SaveGuild: b.setGuild, Note: b.postStatus,
+		SaveRecord: func(ctx context.Context, rec store.Channel) error { return b.st.PutChannel(ctx, rec, rec.ChannelID) },
 		SaveIntent: func(ctx context.Context, rec store.Channel) error {
 			if err := b.st.PutChannel(ctx, rec, rec.ChannelID); err != nil {
 				return err
@@ -144,6 +145,7 @@ func (b *Bridge) syncTask(ctx context.Context, taskID string) {
 	if res.Changed {
 		if err := b.st.PutChannel(ctx, res.Rec, rec.ChannelID); err != nil {
 			log.Printf("discord: saving channel record of task %s: %v", taskID, err)
+			b.kickAfter(taskID, flushRetry)
 			return
 		}
 		if res.Rec.ChannelID != rec.ChannelID && res.Rec.Status == store.StatusActive {

@@ -423,7 +423,11 @@ func TestRecordsTheManagerLeavesAlone(t *testing.T) {
 	unknown := store.Channel{TaskID: "t1", Status: "mystery"}
 	assert.Equal(t, unknown, f.sync(t, task(), unknown).Rec)
 
-	blocked := store.Channel{TaskID: "t1", Status: store.StatusCapacityBlocked}
-	assert.Equal(t, blocked, f.sync(t, nil, blocked).Rec, "a closed task needs no channel")
+	// A closed task's capacity block is over: a later reopen blocked again
+	// is noted again.
+	blocked := store.Channel{TaskID: "t1", Status: store.StatusCapacityBlocked, LastError: "x"}
+	got := f.sync(t, nil, blocked).Rec
+	assert.Equal(t, store.StatusDeleted, got.Status, "a closed task needs no channel")
+	assert.Empty(t, got.LastError)
 	assert.Zero(t, f.api.Mutations())
 }

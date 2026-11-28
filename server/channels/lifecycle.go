@@ -52,6 +52,10 @@ type Manager struct {
 	// SaveIntent persists the record before a channel is created, so a lost
 	// write after creation is recovered by adopting the channel on retry.
 	SaveIntent func(ctx context.Context, rec store.Channel) error
+	// SaveRecord persists the record before a move, with its overwrites
+	// marked unknown (RolesKey ""): if the write after the move is lost,
+	// the next Converge rewrites them for the recorded status.
+	SaveRecord func(ctx context.Context, rec store.Channel) error
 	// Owner returns the task a channel is routed to, if any; adoption never
 	// takes another task's channel.
 	Owner func(ctx context.Context, channelID string) (taskID string, found bool, err error)
@@ -100,6 +104,12 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 			if rec.Status == store.StatusCreating && rec.Creation != nil {
 				return m.abandon(ctx, in)
 			}
+			if rec.Status == store.StatusCapacityBlocked {
+				// The task closed while blocked: a later reopen blocked
+				// again is noted again.
+				rec.Status, rec.LastError, rec.UpdatedAt = store.StatusDeleted, "", in.Now
+				return Result{Rec: rec, Changed: true}, nil
+			}
 			return Result{Rec: rec}, nil
 		}
 		return m.create(ctx, in)
@@ -115,7 +125,7 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 		if !want {
 			return m.close(ctx, in)
 		}
-		res, err := m.Converge(ctx, in, false)
+		res, err := m.converge(ctx, in, false)
 		if err != nil || res.Rec.Status != store.StatusActive {
 			return res, err
 		}
@@ -133,6 +143,11 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 			rec.DeleteAfter, retimed = d, true
 			in.Rec = rec
 		}
+		if rec.LastError == atCapacity {
+			// A reopen blocked at capacity is over: the task closed again.
+			rec.LastError, retimed = "", true
+			in.Rec = rec
+		}
 		if !rec.DeleteAfter.IsZero() && !in.Now.Before(rec.DeleteAfter) {
 			return m.remove(ctx, in, "retention period ended")
 		}
@@ -146,7 +161,7 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 			in.Rec, rec = moved.Rec, moved.Rec
 			retimed = retimed || moved.Changed
 		}
-		res, err := m.Converge(ctx, in, true)
+		res, err := m.converge(ctx, in, true)
 		res.Changed = res.Changed || retimed
 		if err != nil || res.Rec.Status != store.StatusArchived {
 			return res, err
@@ -229,6 +244,17 @@ func RolesKey(g store.Guild) string {
 
 func (m *Manager) topic(in Input) string {
 	return Topic(in.Task, in.ParentIdentifier, m.Config.TaskURL(in.Task.ID))
+}
+
+// converge is Converge for Sync: a record whose overwrites are unknown
+// (RolesKey "": a move whose record write may have been lost, or a
+// reactivated channel) may also sit in the wrong category, so it is moved
+// for its status (only its overwrites change when the category is right).
+func (m *Manager) converge(ctx context.Context, in Input, readOnly bool) (Result, error) {
+	if in.Rec.RolesKey == "" {
+		return m.move(ctx, in, readOnly)
+	}
+	return m.Converge(ctx, in, readOnly)
 }
 
 // Converge rewrites a channel's overwrites after the operator or viewer
@@ -516,6 +542,14 @@ func (m *Manager) reopen(ctx context.Context, in Input) (Result, error) {
 // changed: no category is needed, even at the server's channel limit.
 func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, error) {
 	rec := in.Rec
+	if m.SaveRecord != nil && rec.RolesKey != "" {
+		pending := rec
+		pending.RolesKey = ""
+		if err := m.SaveRecord(ctx, pending); err != nil {
+			return Result{Rec: rec}, fmt.Errorf("saving move intent: %w", err)
+		}
+		rec.RolesKey = ""
+	}
 	inPlace := false
 	err := m.place(ctx, in, func(p *placement) error {
 		overwrites := provision.TaskOverwrites(m.roles(p.guild))
@@ -571,7 +605,9 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 	rec.LastError, rec.ArchivedInPlace = "", inPlace
 	if !archive {
 		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusActive, time.Time{}, time.Time{}
-		rec.Opens++ // prompts closed on archive are posted again under new nonces
+		if in.Rec.Status != store.StatusActive {
+			rec.Opens++ // prompts closed on archive are posted again under new nonces
+		}
 		return Result{Rec: rec, Changed: true}, nil
 	}
 	if rec.Status != store.StatusArchived {

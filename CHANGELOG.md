@@ -339,3 +339,12 @@
 - The "archived in place" mark is dropped with its channel, so a task
   that is deleted, reopened, and closed again at the server limit still
   gets its new channel made read-only.
+
+### Fixed (adversarial review round 35)
+
+- If saving the record after an archive or reopen fails and the task flips
+  back before the next sync, the channel is put back where and how the
+  task's state requires (it no longer stays read-only for an open task or
+  writable for a closed one).
+- Each reopen or creation blocked at the server limit is noted, even after
+  an earlier blocked attempt for the same task.
