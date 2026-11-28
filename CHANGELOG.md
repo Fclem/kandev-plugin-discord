@@ -264,3 +264,9 @@
   checks); nothing a build or test produced is committed any more.
 - `main` and the release tag are pushed atomically, so a failed tag push
   can no longer leave an untagged release commit.
+
+### Fixed (adversarial review round 25)
+
+- The release push job checks out `main` and refuses to run unless it is
+  the commit the checks validated, instead of checking out a commit named
+  by the job that ran third-party code.

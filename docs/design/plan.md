@@ -376,6 +376,9 @@ Wave 7:
   checked by a bypassable filter); it regenerates the metadata from the
   validated commit and requires exactly one changed line in `manifest.yaml`
   and `Makefile`; main and the tag are pushed with `--atomic`.
+- Adversarial review round 25 (1 finding) fixed: `push` checks out `main`
+  and requires it to equal `prepare`'s validated commit before running
+  anything, so `prepare`'s outputs cannot select the released commit.
 
 ## Risks
 

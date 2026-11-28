@@ -5,9 +5,10 @@ name: release
 #
 # Jobs that run repository builds or third-party code (Go modules, npm
 # packages, the Kandev packaging tools) only get a read-only token. The jobs
-# holding contents: write (push, release) run none of it: push recomputes the
-# release metadata from the validated commit with a shell script and git,
-# release only uploads verified files. Nothing prepare produces is committed.
+# holding contents: write (push, release) run none of it: push checks out
+# main, requires it to be the commit prepare validated, and writes the
+# release metadata itself with the repository's script and git; release only
+# uploads verified files. Nothing prepare produces is committed.
 on:
   push:
     tags:
@@ -202,22 +203,29 @@ jobs:
     outputs:
       tag: ${{ needs.prepare.outputs.tag }}
     steps:
-      - name: Check out the validated commit and release tags
+      # main, never a commit prepare names: prepare runs third-party code and
+      # its outputs only say which main commit it validated.
+      - name: Check out main and release tags
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           path: plugin
-          ref: ${{ needs.prepare.outputs.base }}
+          ref: main
           fetch-depth: 0
           persist-credentials: false
 
       - name: Write and check release metadata
         working-directory: plugin
         env:
+          BASE: ${{ needs.prepare.outputs.base }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
         run: |
           set -euo pipefail
+          # main must still be the commit prepare validated.
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$BASE" || { echo "main moved since the checks ran; release again." >&2; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$TAG" = "v$VERSION"
           test -z "$PREVIOUS_TAG" || git rev-parse --verify --quiet "refs/tags/$PREVIOUS_TAG" >/dev/null
           sh scripts/release-metadata.sh "$VERSION" "$PREVIOUS_TAG"
