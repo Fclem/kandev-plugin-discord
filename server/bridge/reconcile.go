@@ -7,6 +7,7 @@ import (
 
 	"kandev-plugin-discord/server/channels"
 	"kandev-plugin-discord/server/config"
+	"kandev-plugin-discord/server/discordapi"
 	"kandev-plugin-discord/server/store"
 )
 
@@ -41,8 +42,10 @@ func (b *Bridge) reconcileAll() {
 
 // reconcileWorkspace queues a sync for every task that has, or should have,
 // a channel, and for every indexed channel whose task vanished. Channels
-// missing from the guild (deleted while the bridge was offline) are marked
-// deleted first, so the sync recreates them. Syncs are idempotent, so an
+// missing from the guild listing are read one by one: one Discord no longer
+// has (deleted while the bridge was offline) is marked deleted first, so the
+// sync recreates it; one the bot cannot view (Discord omits those from the
+// listing) has lost access, and is retried. Syncs are idempotent, so an
 // unchanged workspace causes no Discord mutation. Channels that have not
 // caught up since the last READY (or since a failed delivery) get their
 // inbound catch-up queued, after their sync.
@@ -67,9 +70,18 @@ func (b *Bridge) reconcileWorkspace(ctx context.Context, binding config.Binding)
 		exists[ch.ID] = true
 	}
 	for channelID, ix := range index {
-		if ix.WorkspaceID == binding.WorkspaceID && ix.GuildID == binding.GuildID && !exists[channelID] {
+		if ix.WorkspaceID != binding.WorkspaceID || ix.GuildID != binding.GuildID || exists[channelID] {
+			continue
+		}
+		delete(index, channelID)
+		gone, err := discordapi.Probe(ctx, b.api, channelID)
+		switch {
+		case gone:
 			b.onTaskAndWait(ix.TaskID, func(ctx context.Context) { b.markGone(ctx, ix.TaskID, channelID) })
-			delete(index, channelID)
+		case discordapi.IsForbidden(err):
+			b.onTaskAndWait(ix.TaskID, func(ctx context.Context) { b.hidden(ctx, ix.TaskID, channelID, binding, err) })
+		case err != nil:
+			log.Printf("discord: reconcile workspace %s: reading channel %s: %v", binding.WorkspaceID, channelID, err)
 		}
 	}
 	seen := map[string]bool{}
@@ -97,6 +109,18 @@ func (b *Bridge) reconcileWorkspace(ctx context.Context, binding config.Binding)
 		}
 	}
 	b.reconcileCreations(ctx, binding, seen)
+}
+
+// hidden records that the bot cannot view a task's active channel: access
+// is lost (one note, retried at each provisioning), and the channel keeps
+// its index, so it catches up once Discord shows it again.
+func (b *Bridge) hidden(ctx context.Context, taskID, channelID string, binding config.Binding, err error) {
+	rec, found, rerr := b.st.Channel(ctx, taskID)
+	g, ok := b.guild(binding.WorkspaceID)
+	if rerr != nil || !found || !ok || rec.ChannelID != channelID || rec.Status != store.StatusActive {
+		return
+	}
+	b.lostAccess(ctx, rec, channelID, g, err)
 }
 
 // reconcileCreations syncs tasks of the creation inventory that the task

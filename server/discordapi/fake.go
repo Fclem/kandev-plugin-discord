@@ -39,7 +39,10 @@ type Fake struct {
 	Messages  map[string][]*discordgo.Message // channel id → messages, oldest first
 	Reactions map[string][]string             // message id → emoji
 	Pins      map[string]bool                 // message id
-	Commands  map[string][]*discordgo.ApplicationCommand
+	// Hidden channels are ones the bot cannot view: GuildChannels omits
+	// them and calls on them answer 403.
+	Hidden   map[string]bool
+	Commands map[string][]*discordgo.ApplicationCommand
 	// Interactions records responses and edits per interaction ID.
 	Interactions map[string][]any
 
@@ -62,6 +65,7 @@ func NewFake() *Fake {
 		Messages:     map[string][]*discordgo.Message{},
 		Reactions:    map[string][]string{},
 		Pins:         map[string]bool{},
+		Hidden:       map[string]bool{},
 		Commands:     map[string][]*discordgo.ApplicationCommand{},
 		Interactions: map[string][]any{},
 		errs:         map[string][]error{},
@@ -223,14 +227,36 @@ func (f *Fake) guildChannelsLocked(guildID string) []*discordgo.Channel {
 	return out
 }
 
-// record logs a call and pops an injected error.
+// record logs a call and pops an injected error. A call on a hidden
+// channel (first argument) answers 403 Missing Access, as Discord does for
+// a channel the bot cannot view.
 func (f *Fake) record(method string, args ...any) error {
 	f.calls = append(f.calls, Call{Method: method, Args: args})
 	if q := f.errs[method]; len(q) > 0 {
 		f.errs[method] = q[1:]
 		return q[0]
 	}
+	if len(args) > 0 {
+		if id, ok := args[0].(string); ok && f.Hidden[id] {
+			return &Error{Status: 403, Code: CodeMissingAccess, Message: "Missing Access"}
+		}
+	}
 	return nil
+}
+
+// Channel returns a channel, 404 when it does not exist.
+func (f *Fake) Channel(_ context.Context, channelID string) (*discordgo.Channel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("Channel", channelID); err != nil {
+		return nil, err
+	}
+	ch, ok := f.Channels[channelID]
+	if !ok {
+		return nil, &Error{Status: 404, Code: CodeUnknownChannel, Message: "Unknown Channel"}
+	}
+	c := *ch
+	return &c, nil
 }
 
 func (f *Fake) CurrentUser(context.Context) (*discordgo.User, error) {
@@ -301,6 +327,9 @@ func (f *Fake) GuildChannels(_ context.Context, guildID string) ([]*discordgo.Ch
 	}
 	var out []*discordgo.Channel
 	for _, ch := range f.guildChannelsLocked(guildID) {
+		if f.Hidden[ch.ID] {
+			continue // obfuscated: Discord omits channels the bot cannot view
+		}
 		c := *ch
 		out = append(out, &c)
 	}

@@ -299,3 +299,14 @@
   caught up when the channel's permissions change.
 - A message to a task that was never started says to start it in Kandev,
   not that the task no longer exists.
+
+### Fixed (adversarial review round 30)
+
+- A task channel the bot can no longer see (its view was removed) is
+  treated as lost access instead of deleted: no duplicate channel, no false
+  "deleted in Discord" note, and the channel resumes and catches up when
+  the view returns. Discord now omits such channels from the server's
+  channel list; a hidden `#kandev-status` or category is kept too.
+- A removal from the server during a provisioning pass keeps the
+  workspace paused, and the messages posted meanwhile are caught up after
+  the re-invite.

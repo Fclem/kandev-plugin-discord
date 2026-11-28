@@ -27,7 +27,13 @@ type API interface {
 	GuildMember(ctx context.Context, guildID, userID string) (*discordgo.Member, error)
 	GuildRoles(ctx context.Context, guildID string) ([]*discordgo.Role, error)
 	GuildRoleCreate(ctx context.Context, guildID string, params *discordgo.RoleParams) (*discordgo.Role, error)
+	// GuildChannels lists the channels the bot can view: since channel
+	// obfuscation, Discord omits the others, so a channel missing from the
+	// listing is not necessarily deleted (see Probe).
 	GuildChannels(ctx context.Context, guildID string) ([]*discordgo.Channel, error)
+	// Channel reads one channel: 404 when it is gone, 403 when the bot
+	// cannot view it.
+	Channel(ctx context.Context, channelID string) (*discordgo.Channel, error)
 	GuildChannelCreate(ctx context.Context, guildID string, data discordgo.GuildChannelCreateData) (*discordgo.Channel, error)
 	ChannelEdit(ctx context.Context, channelID string, data *discordgo.ChannelEdit) (*discordgo.Channel, error)
 	ChannelDelete(ctx context.Context, channelID string) error
@@ -107,6 +113,17 @@ func IsGone(err error) bool {
 
 // IsForbidden reports a 403 (missing access or permissions).
 func IsForbidden(err error) bool { return Status(err) == http.StatusForbidden }
+
+// Probe tells apart a channel missing from GuildChannels: gone when Discord
+// confirms it no longer exists; otherwise err is the read's error (a 403
+// when the bot cannot view it), or nil when it exists.
+func Probe(ctx context.Context, api API, channelID string) (gone bool, err error) {
+	_, err = api.Channel(ctx, channelID)
+	if IsGone(err) {
+		return true, nil
+	}
+	return false, err
+}
 
 // NoMentions is the allowed-mentions value every bot message uses, so agent
 // text can never ping @everyone, roles, or users.

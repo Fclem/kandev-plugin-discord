@@ -497,9 +497,25 @@ func (p *placement) categoryWithRoom(ctx context.Context, workspaceID string, ar
 			isCategory[c.ID] = true
 		}
 	}
-	kept := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !isCategory[id] })
+	// A stored category missing from the listing is dropped only once
+	// Discord confirms it is gone; one hidden from the bot stays recorded
+	// but takes no channels.
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if isCategory[id] {
+			kept = append(kept, id)
+			continue
+		}
+		exists, err := provision.Unlisted(ctx, m.API, id)
+		if err != nil {
+			return "", err
+		}
+		if exists {
+			kept = append(kept, id)
+		}
+	}
 	for _, id := range kept {
-		if counts[id] < CategoryCapacity {
+		if isCategory[id] && counts[id] < CategoryCapacity {
 			if len(kept) == len(ids) {
 				return id, nil
 			}

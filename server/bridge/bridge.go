@@ -80,10 +80,12 @@ type Bridge struct {
 	// is a retry point for channels the bot lost access to.
 	provisionedAt   map[string]time.Time
 	downNoticeDelay time.Duration
-	// rejoined marks bound guilds the bot was seen out of (absent from
-	// READY, or GUILD_DELETE): Discord dropped their guild commands, so the
-	// next provisioning registers them again.
-	rejoined map[string]bool
+	// departures counts, per bound guild, the times the bot was seen out
+	// of it (absent from READY, or GUILD_DELETE) since its last successful
+	// provisioning. Discord dropped the guild's commands, so the next
+	// provisioning registers them again, and a pass that a departure
+	// overtook does not end the hold.
+	departures map[string]int
 }
 
 // New returns an idle bridge; Run starts the gateway. The scheduler exists
@@ -107,7 +109,7 @@ func New(d Deps) *Bridge {
 		caughtUp:      map[string]int{},
 		notices:       map[string]*guildNotices{},
 		provisionedAt: map[string]time.Time{},
-		rejoined:      map[string]bool{},
+		departures:    map[string]int{},
 		// A routine reconnect takes seconds; only a longer outage is noted.
 		downNoticeDelay: time.Minute,
 	}
@@ -191,7 +193,7 @@ func (b *Bridge) onGuildCreate(ctx context.Context, g *discordgo.Guild) {
 		return
 	}
 	b.mu.Lock()
-	if b.rejoined[g.ID] {
+	if b.departures[g.ID] > 0 {
 		b.readyGen++
 	}
 	b.mu.Unlock()
@@ -237,7 +239,7 @@ func (b *Bridge) setMember(guildID string, member bool) {
 func (b *Bridge) leftGuild(binding config.Binding) {
 	b.setMember(binding.GuildID, false)
 	b.mu.Lock()
-	b.rejoined[binding.GuildID] = true
+	b.departures[binding.GuildID]++
 	delete(b.guilds, binding.WorkspaceID)
 	b.mu.Unlock()
 	b.sched.Do("guild:"+binding.GuildID, func(ctx context.Context) {
@@ -277,7 +279,7 @@ func (b *Bridge) provisionGuild(ctx context.Context, binding config.Binding) boo
 	b.categoryMu.Lock()
 	_, known := b.guild(binding.WorkspaceID)
 	b.mu.Lock()
-	rejoined := b.rejoined[binding.GuildID]
+	departures := b.departures[binding.GuildID]
 	b.mu.Unlock()
 	if botID == "" {
 		err = errors.New("the bot identity is not known yet (no READY)")
@@ -285,7 +287,7 @@ func (b *Bridge) provisionGuild(ctx context.Context, binding config.Binding) boo
 		rec, err = provision.Provision(ctx, b.api, b.st, provision.Input{
 			Binding: binding, Config: b.cfg, BotUserID: botID,
 			Commands: commands.Definitions(), CommandsHash: commands.DefinitionsHash(b.cfg.ApplicationID), Now: b.now(),
-			RegisterCommands: rejoined,
+			RegisterCommands: departures > 0,
 			SaveRoles:        func(ctx context.Context, roles store.Guild) error { return b.publishRoles(ctx, binding, roles) },
 		})
 	}
@@ -302,14 +304,20 @@ func (b *Bridge) provisionGuild(ctx context.Context, binding config.Binding) boo
 			bh.Error = "provisioning failed: " + err.Error()
 		}
 	}
-	if err == nil {
+	// The bot left while this pass ran: the workspace stays held.
+	departed := b.departures[binding.GuildID] != departures
+	if err == nil && !departed {
 		b.guilds[binding.WorkspaceID] = rec
 		b.provisionedAt[binding.WorkspaceID] = b.now()
-		delete(b.rejoined, binding.GuildID)
+		delete(b.departures, binding.GuildID)
 	}
 	b.mu.Unlock()
 	b.categoryMu.Unlock()
 	b.saveHealth(ctx)
+	if departed {
+		log.Printf("discord: the bot left server %s while it was provisioned", binding.GuildID)
+		return false
+	}
 	if err != nil {
 		log.Printf("discord: provisioning server %s for workspace %s failed: %v", binding.GuildID, binding.WorkspaceID, err)
 		b.noticeProvisioningFailed(ctx, binding, err)

@@ -164,3 +164,26 @@ func TestOverwritesDenyThreadsAndKeepReadOnlyRolesReadOnly(t *testing.T) {
 	}
 	assert.Zero(t, effectivePerms(guildID, everyone, nil, "500000000000000001", TaskOverwrites(r))&discordapi.PermViewChannel, "hidden from @everyone")
 }
+
+// Discord omits channels the bot cannot view from the guild listing: a
+// hidden #kandev-status or category is kept, not replaced, and one Discord
+// confirms deleted is recreated.
+func TestHiddenObjectsAreKeptDeletedOnesReplaced(t *testing.T) {
+	ctx := context.Background()
+	api := discordapi.NewFake()
+	st := store.New(store.NewMemoryHost())
+	first, err := Provision(ctx, api, st, input(""))
+	require.NoError(t, err)
+	api.Hidden[first.StatusChannelID] = true
+	api.Hidden[first.TaskCategoryIDs[0]] = true
+	again, err := Provision(ctx, api, st, input(""))
+	require.NoError(t, err)
+	assert.Equal(t, first.StatusChannelID, again.StatusChannelID)
+	assert.Equal(t, first.TaskCategoryIDs, again.TaskCategoryIDs)
+
+	delete(api.Channels, first.StatusChannelID)
+	delete(api.Hidden, first.StatusChannelID)
+	replaced, err := Provision(ctx, api, st, input(""))
+	require.NoError(t, err)
+	assert.NotEqual(t, first.StatusChannelID, replaced.StatusChannelID)
+}

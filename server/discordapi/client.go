@@ -152,6 +152,14 @@ func (c *Client) ChannelDelete(ctx context.Context, channelID string) error {
 	return c.do(ctx, func(o discordgo.RequestOption) error { _, err := c.s.ChannelDelete(channelID, o); return err })
 }
 
+func (c *Client) Channel(ctx context.Context, channelID string) (ch *discordgo.Channel, err error) {
+	err = c.do(ctx, func(o discordgo.RequestOption) error {
+		ch, err = c.s.Channel(channelID, o)
+		return err
+	})
+	return ch, err
+}
+
 func (c *Client) ChannelMessages(ctx context.Context, channelID string, limit int, afterID string) (ms []*discordgo.Message, err error) {
 	err = c.do(ctx, func(o discordgo.RequestOption) error {
 		ms, err = c.s.ChannelMessages(channelID, limit, "", afterID, "", o)

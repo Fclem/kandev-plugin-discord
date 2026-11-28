@@ -393,6 +393,11 @@ Wave 7:
   retry after each successful provisioning and post one note; channel
   updates queue a catch-up; a NotFound send to an existing task says it has
   no session yet.
+- Adversarial review round 30 (2 findings) fixed: channels, categories,
+  and `#kandev-status` missing from `GuildChannels` (channel obfuscation)
+  are read with `GET /channels/{id}` (`discordapi.Probe`): only a 404 means
+  deleted, a 403 is lost access; a per-guild departure counter keeps a
+  provisioning pass that a departure overtook from ending the hold.
 
 ## Risks
 

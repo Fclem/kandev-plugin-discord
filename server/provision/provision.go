@@ -198,7 +198,9 @@ func ensureRole(ctx context.Context, api discordapi.API, guildID string, roles [
 }
 
 // ensureCategories keeps the stored categories that still exist, or finds
-// or creates the first one, and corrects their overwrites. Rollover
+// or creates the first one, and corrects their overwrites. A stored
+// category missing from the listing is kept unless Discord confirms it is
+// gone (the listing omits categories the bot cannot view). Rollover
 // categories ("<name> 2", …) the record lacks (their record write failed)
 // are adopted by name, so they are neither forgotten nor created twice.
 func ensureCategories(ctx context.Context, api discordapi.API, guildID string, channels []*discordgo.Channel, stored []string, name string, want []*discordgo.PermissionOverwrite) ([]string, error) {
@@ -212,10 +214,19 @@ func ensureCategories(ctx context.Context, api discordapi.API, guildID string, c
 	}
 	isCategory := func(c *discordgo.Channel) bool { return c.Type == discordgo.ChannelTypeGuildCategory }
 	for _, id := range stored {
-		if ch := find(channels, func(c *discordgo.Channel) bool { return c.ID == id && isCategory(c) }); ch != nil {
-			if err := keep(ch); err != nil {
+		ch := find(channels, func(c *discordgo.Channel) bool { return c.ID == id && isCategory(c) })
+		if ch == nil {
+			exists, err := Unlisted(ctx, api, id)
+			if err != nil {
 				return nil, err
 			}
+			if exists {
+				kept = append(kept, id)
+			}
+			continue
+		}
+		if err := keep(ch); err != nil {
+			return nil, err
 		}
 	}
 	if len(kept) == 0 {
@@ -279,6 +290,13 @@ func CreateCategory(ctx context.Context, api discordapi.API, guildID, name strin
 
 func ensureStatusChannel(ctx context.Context, api discordapi.API, guildID string, channels []*discordgo.Channel, storedID string, want []*discordgo.PermissionOverwrite) (string, error) {
 	ch := find(channels, func(c *discordgo.Channel) bool { return storedID != "" && c.ID == storedID })
+	if ch == nil && storedID != "" {
+		// Missing from the listing: hidden from the bot, or deleted.
+		exists, err := Unlisted(ctx, api, storedID)
+		if err != nil || exists {
+			return storedID, err
+		}
+	}
 	if ch == nil {
 		ch = find(channels, func(c *discordgo.Channel) bool {
 			return c.Name == StatusChannelName && c.Type == discordgo.ChannelTypeGuildText
@@ -295,6 +313,20 @@ func ensureStatusChannel(ctx context.Context, api discordapi.API, guildID string
 		return "", fmt.Errorf("creating #%s: %w", StatusChannelName, err)
 	}
 	return created.ID, nil
+}
+
+// Unlisted reports whether a stored channel or category missing from the
+// guild listing still exists: Discord omits the ones the bot cannot view,
+// so only a confirmed 404 means it is gone. Another error is returned.
+func Unlisted(ctx context.Context, api discordapi.API, id string) (exists bool, err error) {
+	gone, err := discordapi.Probe(ctx, api, id)
+	switch {
+	case gone:
+		return false, nil
+	case err == nil || discordapi.IsForbidden(err):
+		return true, nil
+	}
+	return false, fmt.Errorf("reading channel %s: %w", id, err)
 }
 
 func fixOverwrites(ctx context.Context, api discordapi.API, ch *discordgo.Channel, want []*discordgo.PermissionOverwrite) error {
