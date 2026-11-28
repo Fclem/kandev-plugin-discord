@@ -407,6 +407,10 @@ Wave 7:
   listing shrinks) and `tryParents` allows one attempt per stored category
   plus a rollover; a 30013 during archive archives in place (read-only
   overwrites, one note), during reopen posts one note.
+- Adversarial review round 33 (2 findings) fixed: `move` only edits the
+  overwrites when the channel already sits in a destination category; an
+  in-place archive is flagged (`ArchivedInPlace`) and retried at each
+  archived-channel sync until the move succeeds.
 
 ## Risks
 

@@ -136,6 +136,16 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 		if !rec.DeleteAfter.IsZero() && !in.Now.Before(rec.DeleteAfter) {
 			return m.remove(ctx, in, "retention period ended")
 		}
+		if rec.ArchivedInPlace {
+			// Archived where it was at the channel limit: move it to the
+			// archive once there is room.
+			moved, err := m.move(ctx, in, true)
+			if err != nil || moved.Rec.Status != store.StatusArchived {
+				return moved, err
+			}
+			in.Rec, rec = moved.Rec, moved.Rec
+			retimed = retimed || moved.Changed
+		}
 		res, err := m.Converge(ctx, in, true)
 		res.Changed = res.Changed || retimed
 		if err != nil || res.Rec.Status != store.StatusArchived {
@@ -501,15 +511,25 @@ func (m *Manager) reopen(ctx context.Context, in Input) (Result, error) {
 	return m.move(ctx, in, false)
 }
 
-// move archives (read-only, archive category) or reopens a channel.
+// move archives (read-only, archive category) or reopens a channel. A
+// channel already in a destination category only has its overwrites
+// changed: no category is needed, even at the server's channel limit.
 func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, error) {
 	rec := in.Rec
+	inPlace := false
 	err := m.place(ctx, in, func(p *placement) error {
-		return p.tryParents(ctx, workspaceOf(in), archive, func(parent string) error {
-			overwrites := provision.TaskOverwrites(m.roles(p.guild))
-			if archive {
-				overwrites = provision.ReadOnlyOverwrites(m.roles(p.guild))
+		overwrites := provision.TaskOverwrites(m.roles(p.guild))
+		dest := p.guild.TaskCategoryIDs
+		if archive {
+			overwrites, dest = provision.ReadOnlyOverwrites(m.roles(p.guild)), p.guild.ArchiveCategoryIDs
+		}
+		for _, c := range p.channels {
+			if c.ID == rec.ChannelID && c.ParentID != "" && slices.Contains(dest, c.ParentID) {
+				_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: overwrites})
+				return err
 			}
+		}
+		return p.tryParents(ctx, workspaceOf(in), archive, func(parent string) error {
 			_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{ParentID: parent, PermissionOverwrites: overwrites})
 			return err
 		})
@@ -523,11 +543,17 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 			rec.LastError, rec.UpdatedAt = atCapacity, in.Now
 			return Result{Rec: rec, Changed: true}, nil
 		}
+		if rec.ArchivedInPlace {
+			return Result{Rec: rec}, nil // still no room: stays where it is
+		}
 		// Archive in place: read-only where it is, so the closed task's
-		// channel stops taking messages.
+		// channel stops taking messages; moved once there is room.
 		_, err = m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: provision.ReadOnlyOverwrites(m.roles(in.Guild))})
-		if err == nil && m.Note != nil {
-			m.Note(ctx, in.Guild, fmt.Sprintf("Archived the channel of %s where it is: the server has 500 channels, so no archive category can be added.", label(in.Task)))
+		if err == nil {
+			inPlace = true
+			if m.Note != nil {
+				m.Note(ctx, in.Guild, fmt.Sprintf("Archived the channel of %s where it is: the server has 500 channels, so no archive category can be added. It moves to the archive once there is room.", label(in.Task)))
+			}
 		}
 	}
 	if err != nil {
@@ -542,13 +568,15 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 	}
 	// The move worked, so the bot has access (again).
 	rec.RolesKey, rec.UpdatedAt, rec.CloseRequestedAt, rec.AccessLostAt = RolesKey(in.Guild), in.Now, time.Time{}, time.Time{}
-	rec.LastError = ""
+	rec.LastError, rec.ArchivedInPlace = "", inPlace
 	if !archive {
 		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusActive, time.Time{}, time.Time{}
 		rec.Opens++ // prompts closed on archive are posted again under new nonces
 		return Result{Rec: rec, Changed: true}, nil
 	}
-	rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusArchived, in.Now, m.deleteAfter(in.Now)
+	if rec.Status != store.StatusArchived {
+		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusArchived, in.Now, m.deleteAfter(in.Now)
+	}
 	return Result{Rec: rec, Changed: true}, nil
 }
 

@@ -395,3 +395,71 @@ func TestArchiveAtServerCapacityHappensInPlace(t *testing.T) {
 	require.Len(t, f.notes, 1)
 	assert.Contains(t, f.notes[0], "500 channels")
 }
+
+// A channel archived in place at the 500-channel limit moves to the
+// archive category once the server has room again.
+func TestInPlaceArchiveMovesOnceCapacityFrees(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	archive := f.guild.ArchiveCategoryIDs[0]
+	var fillers []string
+	for range CategoryCapacity {
+		c := f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: archive, Type: discordgo.ChannelTypeGuildText})
+		fillers = append(fillers, c.ID)
+	}
+	closed := task()
+	at := "2026-11-25T12:00:00Z"
+	closed.ArchivedAt = &at
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+
+	// The admin follows the note and deletes archived channels.
+	for _, id := range fillers[:10] {
+		delete(f.api.Channels, id)
+	}
+	rec := res.Rec
+	for range 3 {
+		f.now = f.now.Add(5 * time.Minute)
+		res, err = f.run(closed, rec)
+		require.NoError(t, err)
+		rec = res.Rec
+	}
+	assert.Equal(t, archive, f.api.Channels[rec.ChannelID].ParentID, "archived channel still sits in the task category")
+}
+
+// Reopening a channel archived in place (already in a task category)
+// works at capacity: only its overwrites change.
+func TestReopenOfAnInPlaceArchiveNeedsNoCategory(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.run(task(), store.Channel{})
+	require.NoError(t, err)
+	tasks := f.guild.TaskCategoryIDs[0]
+	for range CategoryCapacity - 1 {
+		f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: tasks, Type: discordgo.ChannelTypeGuildText})
+	}
+	for range CategoryCapacity {
+		f.api.AddChannel(&discordgo.Channel{GuildID: guildID, ParentID: f.guild.ArchiveCategoryIDs[0], Type: discordgo.ChannelTypeGuildText})
+	}
+	closed := task()
+	at := "2026-11-25T12:00:00Z"
+	closed.ArchivedAt = &at
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(closed, res.Rec)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusArchived, res.Rec.Status)
+	require.Equal(t, tasks, f.api.Channels[res.Rec.ChannelID].ParentID)
+
+	// Unarchived while the server is still at 500 channels.
+	f.now = f.now.Add(time.Minute)
+	f.api.FailNext("GuildChannelCreate", &discordapi.Error{Status: 400, Code: discordapi.CodeMaxGuildChannels})
+	res, err = f.run(task(), res.Rec)
+	require.NoError(t, err)
+	assert.Equal(t, store.StatusActive, res.Rec.Status, "reopen blocked: %q", res.Rec.LastError)
+	ch := f.api.Channels[res.Rec.ChannelID]
+	assert.True(t, provision.SameOverwrites(ch.PermissionOverwrites, provision.TaskOverwrites(provision.RolesOf(f.guild, botID))), "still read-only")
+}

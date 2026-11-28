@@ -325,3 +325,11 @@
 - At Discord's 500-channel server limit, a closed task's channel is made
   read-only where it is, with a note, instead of staying writable; a
   reopen that cannot find room says so once.
+
+### Fixed (adversarial review round 33)
+
+- A channel archived in place at the server limit moves to the archive
+  category once there is room.
+- Archiving or reopening a channel that already sits in the right kind of
+  category only changes its permissions, so it works even at the server
+  limit.

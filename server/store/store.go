@@ -111,7 +111,11 @@ type Channel struct {
 	StatusPosts int `json:"status_posts,omitempty"`
 	// Opens counts reopenings of the channel; it varies prompt nonces, so a
 	// prompt closed on archive is posted again after a reopen.
-	Opens           int               `json:"opens,omitempty"`
+	Opens int `json:"opens,omitempty"`
+	// ArchivedInPlace marks an archived channel left in its task category
+	// (no archive category could be added at the server's channel limit);
+	// it moves to the archive once there is room.
+	ArchivedInPlace bool              `json:"archived_in_place,omitempty"`
 	CardEditedAt    time.Time         `json:"card_edited_at,omitzero"`
 	OutboundCursor  Cursor            `json:"outbound_cursor"`
 	InboundCursor   string            `json:"inbound_cursor,omitempty"`
