@@ -44,9 +44,9 @@ func (b *Bridge) kickAfter(taskID string, d time.Duration) {
 	b.timers.after("sync:"+taskID, d, func() { b.Kick(taskID) })
 }
 
-func (b *Bridge) channelManager() *channels.Manager {
+func (b *Bridge) channelManager(workspaceID string) *channels.Manager {
 	return &channels.Manager{
-		API: b.api, Config: b.cfg, BotUserID: b.botID(), StartedAt: b.started,
+		API: b.api, Config: b.cfg, BotUserID: b.botID(), RetryPoint: b.accessRetryPoint(workspaceID),
 		CategoryLock: &b.categoryMu, CurrentGuild: b.guild,
 		SaveGuild: b.setGuild, Note: b.postStatus,
 		SaveIntent: func(ctx context.Context, rec store.Channel) error {
@@ -114,7 +114,7 @@ func (b *Bridge) syncTask(ctx context.Context, taskID string) {
 			return
 		}
 	}
-	mgr := b.channelManager()
+	mgr := b.channelManager(workspaceID)
 	input := func(r store.Channel) channels.Input {
 		parent, known := b.parentIdentifier(ctx, task)
 		return channels.Input{Task: task, Rec: r, Guild: g, ParentIdentifier: parent, ParentUnknown: !known, Now: b.now()}
@@ -375,6 +375,28 @@ func (b *Bridge) onChannelDelete(_ context.Context, ch *discordgo.Channel) {
 			return
 		}
 		b.onTaskAndWait(ix.TaskID, func(ctx context.Context) { b.markGone(ctx, ix.TaskID, ch.ID) })
+	})
+}
+
+// onChannelUpdate catches a task channel up after any change to it: when
+// its permissions return the bot access, messages posted while the bot
+// could not see it were never delivered live.
+func (b *Bridge) onChannelUpdate(ch *discordgo.Channel) {
+	if ch == nil {
+		return
+	}
+	if _, bound := b.cfg.BindingForGuild(ch.GuildID); !bound {
+		return
+	}
+	b.sched.Do("chan:"+ch.ID, func(ctx context.Context) {
+		ix, found, err := b.st.ChannelIndex(ctx, ch.ID)
+		switch {
+		case err != nil:
+			b.retryCatchUp(ch.ID)
+		case found && ix.GuildID == ch.GuildID:
+			b.markCatchUp(ch.ID)
+			b.catchUp(ix.TaskID, ch.ID)
+		}
 	})
 }
 

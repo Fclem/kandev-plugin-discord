@@ -32,9 +32,11 @@ type Manager struct {
 	API       discordapi.API
 	Config    config.Config
 	BotUserID string
-	// StartedAt is the process start: `failed` records are retried once per
-	// process (after a restart or a config change, which restarts).
-	StartedAt time.Time
+	// RetryPoint is when `failed` creations are tried again: the bridge
+	// passes the workspace's last successful provisioning (or the process
+	// start), after which the cause (missing permissions, the bot out of
+	// the server) may be gone.
+	RetryPoint time.Time
 	// CategoryLock serializes category selection, rollover, and the channel
 	// placement that counts against it, across every task of the process.
 	CategoryLock *sync.Mutex
@@ -100,8 +102,8 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 	case store.StatusFailed:
 		// A failed record with a channel is a channel the bot lost access
 		// to: the bridge decides when to try it again (Reactivate). One
-		// without a channel is a failed creation, retried once per process.
-		if rec.ChannelID != "" || !want || !rec.UpdatedAt.Before(m.StartedAt) {
+		// without a channel is a failed creation, retried after RetryPoint.
+		if rec.ChannelID != "" || !want || !rec.UpdatedAt.Before(m.RetryPoint) {
 			return Result{Rec: rec}, nil
 		}
 		return m.create(ctx, in)
@@ -348,6 +350,9 @@ func (m *Manager) create(ctx context.Context, in Input) (Result, error) {
 		return Result{Rec: rec, Changed: true}, nil
 	case discordapi.IsForbidden(err) || discordapi.Status(err) == 404:
 		rec.Status, rec.LastError = store.StatusFailed, err.Error()
+		if prev.Status != store.StatusFailed && m.Note != nil {
+			m.Note(ctx, in.Guild, fmt.Sprintf("Cannot create a channel for %s: %v. Check the bot's permissions in this server; the plugin retries every 5 minutes.", label(in.Task), err))
+		}
 		return Result{Rec: rec, Changed: true}, nil
 	}
 	// Unknown outcome: the saved intent (if any) lets the retry adopt.

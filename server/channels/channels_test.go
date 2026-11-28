@@ -72,7 +72,7 @@ func newFixture(t *testing.T, mutate ...func(*config.Config)) *fixture {
 	require.NoError(t, err)
 	f.guild = g
 	f.m = &Manager{
-		API: f.api, Config: cfg, BotUserID: botID, StartedAt: f.now.Add(-time.Hour),
+		API: f.api, Config: cfg, BotUserID: botID, RetryPoint: f.now.Add(-time.Hour),
 		SaveGuild: func(_ context.Context, _ string, g store.Guild) error { f.guild = g; return nil },
 		Note:      func(_ context.Context, _ store.Guild, text string) { f.notes = append(f.notes, text) },
 	}
@@ -142,7 +142,7 @@ func TestForbiddenMarksFailedUntilRestart(t *testing.T) {
 	res = f.sync(t, task(), res.Rec)
 	assert.Equal(t, store.StatusFailed, res.Rec.Status)
 	assert.Equal(t, 0, f.api.Mutations(), "no retry in the same process")
-	f.m.StartedAt = f.now.Add(time.Minute)
+	f.m.RetryPoint = f.now.Add(time.Minute)
 	res = f.sync(t, task(), res.Rec)
 	assert.Equal(t, store.StatusActive, res.Rec.Status)
 }

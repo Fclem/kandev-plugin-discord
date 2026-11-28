@@ -101,6 +101,9 @@ type Input struct {
 	Commands     []*discordgo.ApplicationCommand
 	CommandsHash string
 	Now          time.Time
+	// RegisterCommands registers the commands even when the stored hash
+	// matches: the bot left the server, and Discord removed them.
+	RegisterCommands bool
 	// SaveRoles publishes a role change (store and caller state) before the
 	// later steps; nil stores the record.
 	SaveRoles func(ctx context.Context, rec store.Guild) error
@@ -158,7 +161,7 @@ func Provision(ctx context.Context, api discordapi.API, st *store.Store, in Inpu
 		return rec, err
 	}
 
-	if rec.CommandsHash != in.CommandsHash {
+	if rec.CommandsHash != in.CommandsHash || in.RegisterCommands {
 		if err := api.BulkOverwriteGuildCommands(ctx, in.Config.ApplicationID, rec.GuildID, in.Commands); err != nil {
 			return rec, fmt.Errorf("registering commands: %w", err)
 		}

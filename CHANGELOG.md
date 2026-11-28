@@ -285,3 +285,17 @@
 - Channel names are lowercase even for titles with characters such as ™,
   so a channel whose creation reply was lost is adopted instead of
   duplicated.
+
+### Fixed (adversarial review round 29)
+
+- After the bot is removed from a server and invited back, its slash
+  commands are registered again and messages posted meanwhile are caught
+  up. The settings card keeps saying the bot is not in the server (with an
+  invite link) until it is back.
+- A task whose channel could not be created (missing permissions, bot not
+  in the server) gets its channel once provisioning works again, without a
+  restart, and `#kandev-status` says why it failed.
+- Messages in a task channel posted while the bot could not see it are
+  caught up when the channel's permissions change.
+- A message to a task that was never started says to start it in Kandev,
+  not that the task no longer exists.

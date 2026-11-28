@@ -386,6 +386,13 @@ Wave 7:
 - Adversarial review round 27 (1 finding) fixed: `slug` lowercases after
   NFKD, so compatibility characters (™ → tm) match the lowercase names
   Discord stores and creation adoption finds them.
+- Adversarial review round 29 (5 findings) fixed: `GUILD_DELETE` and
+  guilds missing from READY hold the workspace, mark the bot as not a
+  member, and force command registration at the next provisioning (also by
+  clearing the stored hash); a rejoin catches channels up; failed creations
+  retry after each successful provisioning and post one note; channel
+  updates queue a catch-up; a NotFound send to an existing task says it has
+  no session yet.
 
 ## Risks
 

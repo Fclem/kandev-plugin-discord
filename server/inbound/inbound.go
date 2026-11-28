@@ -85,7 +85,7 @@ func (h *Handler) Handle(ctx context.Context, rec store.Channel, m *discordgo.Me
 	dispatch, err := h.Host.SendMessage(ctx, rec.TaskID, text)
 	switch {
 	case err != nil:
-		h.reply(ctx, m, ReactFailed, failureText(err))
+		h.reply(ctx, m, ReactFailed, h.failureText(ctx, rec.TaskID, err))
 	case dispatch != nil && dispatch.Status == "queued":
 		h.react(ctx, m, ReactQueued)
 	default:
@@ -180,8 +180,10 @@ func (h *Handler) reply(ctx context.Context, m *discordgo.Message, emoji, text s
 	}
 }
 
-// failureText explains a rejected Send from its gRPC code.
-func failureText(err error) string {
+// failureText explains a rejected Send from its gRPC code. NotFound also
+// means "no session to message" for a task that was never started, so the
+// task is read to tell the two apart.
+func (h *Handler) failureText(ctx context.Context, taskID string, err error) string {
 	switch status.Code(err) {
 	case codes.ResourceExhausted:
 		return "Not delivered: this task's message queue is full. Try again after the agent finishes its turn."
@@ -192,6 +194,9 @@ func failureText(err error) string {
 	case codes.PermissionDenied:
 		return "Not delivered: Kandev denied the plugin access to this task."
 	case codes.NotFound:
+		if _, gerr := h.Host.GetTask(ctx, taskID); gerr == nil {
+			return "Not delivered: this task has no agent session yet. Start it in Kandev, then send again."
+		}
 		return "Not delivered: the task no longer exists in Kandev."
 	}
 	return "Not delivered: Kandev is unavailable. Try again shortly."
