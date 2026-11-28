@@ -216,7 +216,7 @@ func ensureCategories(ctx context.Context, api discordapi.API, guildID string, c
 		}
 	}
 	for _, ch := range channels {
-		if isCategory(ch) && isRollover(ch.Name, name) && !slices.Contains(kept, ch.ID) {
+		if isCategory(ch) && isRollover(ch.Name, name) && madeHere(ch, want) && !slices.Contains(kept, ch.ID) {
 			if err := keep(ch); err != nil {
 				return nil, err
 			}
@@ -238,6 +238,22 @@ func isRollover(name, base string) bool {
 	rest, ok := strings.CutPrefix(name, base+" ")
 	n, err := strconv.Atoi(rest)
 	return ok && err == nil && n >= 2 && strconv.Itoa(n) == rest
+}
+
+// madeHere reports a category this plugin created: it carries the bot's
+// member overwrite, which an admin's own category of the same name does not.
+func madeHere(ch *discordgo.Channel, want []*discordgo.PermissionOverwrite) bool {
+	for _, w := range want {
+		if w.Type != discordgo.PermissionOverwriteTypeMember {
+			continue
+		}
+		for _, o := range ch.PermissionOverwrites {
+			if o.Type == w.Type && o.ID == w.ID && o.Allow == w.Allow {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CreateCategory creates one category with overwrites.

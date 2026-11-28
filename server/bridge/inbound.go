@@ -84,11 +84,6 @@ func (b *Bridge) onMessageCreate(_ context.Context, m *discordgo.MessageCreate) 
 					_, err = b.inboundHandler(guild).Handle(ctx, rec, msg)
 				}
 			}
-			if err == nil && !ok {
-				// The workspace may have been held since the message was
-				// queued: it is caught up from history once provisioned.
-				b.holdMessage(msg.GuildID, msg.ChannelID)
-			}
 			if err != nil {
 				// The cursor stayed before this message; later messages must
 				// not move it past, so the channel catches up from it first.
@@ -99,12 +94,12 @@ func (b *Bridge) onMessageCreate(_ context.Context, m *discordgo.MessageCreate) 
 	})
 }
 
-// holdMessage notes a message of a bound guild that is not provisioned
-// (held): the channel must catch up before its next live message.
+// holdMessage notes a message of a bound guild found unprovisioned (held):
+// the channel must catch up before its next live message. The caller
+// already saw the guild unprovisioned; checking again could miss a
+// provisioning that finished in between, and a spare mark costs only one
+// catch-up.
 func (b *Bridge) holdMessage(guildID, channelID string) {
-	if _, _, ok := b.guildByID(guildID); ok {
-		return
-	}
 	if _, bound := b.cfg.BindingForGuild(guildID); bound {
 		b.markCatchUp(channelID)
 	}
@@ -120,8 +115,8 @@ func (b *Bridge) markCatchUp(channelID string) {
 }
 
 // activeRecord returns a task's record when it is the active channel of
-// the bound, provisioned guild given. err is a store failure: the answer is
-// unknown, not no.
+// the bound, provisioned guild given; a held guild marks the channel for
+// catch-up. err is a store failure: the answer is unknown, not no.
 func (b *Bridge) activeRecord(ctx context.Context, taskID, channelID, guildID string) (store.Channel, store.Guild, bool, error) {
 	rec, found, err := b.st.Channel(ctx, taskID)
 	if err != nil {
@@ -131,7 +126,11 @@ func (b *Bridge) activeRecord(ctx context.Context, taskID, channelID, guildID st
 		return rec, store.Guild{}, false, nil
 	}
 	guild, binding, ok := b.guildByID(guildID)
-	if !ok || binding.WorkspaceID != rec.WorkspaceID {
+	if !ok {
+		b.holdMessage(guildID, channelID)
+		return rec, store.Guild{}, false, nil
+	}
+	if binding.WorkspaceID != rec.WorkspaceID {
 		return rec, store.Guild{}, false, nil
 	}
 	return rec, guild, true, nil

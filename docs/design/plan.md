@@ -344,6 +344,10 @@ Wave 7:
   later; provisioning adopts unrecorded rollover categories by name; a
   failed record or prompt write after a post re-syncs the task after
   `flushRetry`.
+- Adversarial review round 17 (2 findings) fixed: a held message is marked
+  for catch-up on the check that found the guild unprovisioned, without a
+  second check that could miss it; rollover adoption requires the bot's
+  member overwrite, so admin categories with a similar name are left alone.
 
 ## Risks
 

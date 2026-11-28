@@ -211,7 +211,9 @@
 - A Discord message already queued when a workspace's provisioning failed
   is delivered once provisioning succeeds, instead of being skipped.
 - A "Kandev Tasks 2" (or archive) category whose record could not be
-  saved is adopted by name instead of being forgotten and created twice.
+  saved is adopted by name instead of being forgotten and created twice;
+  only categories the plugin created (they carry the bot's overwrite) are
+  adopted, never an admin's own "Kandev Archive 2025".
 - When posting succeeded but saving the record of the post failed, the
   task is re-synced within a minute, so the card or prompt is not posted
   twice.

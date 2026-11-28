@@ -95,3 +95,19 @@ func TestCommandsReRegisterOnlyWhenTheSetChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, api.CallsTo("BulkOverwriteGuildCommands"), 2)
 }
+
+// An admin's own category whose name happens to be "<base> <year>" is not a
+// plugin rollover category: provisioning neither adopts nor re-permissions it.
+func TestAdminCategoryNamedLikeARolloverIsLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	api := discordapi.NewFake()
+	st := store.New(store.NewMemoryHost())
+	_, err := Provision(ctx, api, st, input(""))
+	require.NoError(t, err)
+	mine := api.AddChannel(&discordgo.Channel{GuildID: guildID, Name: ArchiveCategoryName + " 2025", Type: discordgo.ChannelTypeGuildCategory})
+	api.ResetCalls()
+	rec, err := Provision(ctx, api, st, input(""))
+	require.NoError(t, err)
+	assert.NotContains(t, rec.ArchiveCategoryIDs, mine.ID, "user category adopted as an archive category")
+	assert.Empty(t, api.Channels[mine.ID].PermissionOverwrites, "user category re-permissioned: %v", api.Channels[mine.ID].PermissionOverwrites)
+}
