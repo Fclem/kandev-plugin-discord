@@ -348,6 +348,10 @@ Wave 7:
   for catch-up on the check that found the guild unprovisioned, without a
   second check that could miss it; rollover adoption requires the bot's
   member overwrite, so admin categories with a similar name are left alone.
+- Adversarial review round 18 (1 finding) fixed: `Poster.Resolve` returns
+  an error when the prompt cannot be read, treats a prompt missing from
+  the read as deleted, and skips one that already carries the outcome
+  separator (a zero-width-space line), so retries are idempotent.
 
 ## Risks
 

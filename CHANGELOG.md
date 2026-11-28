@@ -217,3 +217,9 @@
 - When posting succeeded but saving the record of the post failed, the
   task is re-synced within a minute, so the card or prompt is not posted
   twice.
+
+### Fixed (adversarial review round 18)
+
+- A resolved prompt keeps its request text when Discord could not be read
+  (the resolution is retried instead), and a retried resolution no longer
+  appends a second outcome line.

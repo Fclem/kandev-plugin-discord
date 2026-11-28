@@ -287,15 +287,29 @@ func (p *Poster) Close(ctx context.Context, taskID, channelID string) error {
 	return errors.Join(errs...)
 }
 
+// resolvedSeparator separates a prompt from its outcome. It renders as the
+// blank line it looks like; its zero-width space marks the prompt resolved.
+const resolvedSeparator = "\n\u200b\n"
+
 // Resolve appends an outcome to a prompt and removes its buttons. It
 // returns an error only when the prompt may still show live buttons; a
-// message or channel Discord no longer has counts as resolved.
+// message or channel Discord no longer has counts as resolved, and so does
+// a prompt that already has an outcome (its record write failed after the
+// edit), so a retry never appends a second one.
 func (p *Poster) Resolve(ctx context.Context, channelID, messageID, outcome string) error {
-	original := ""
-	if msgs, err := p.API.ChannelMessages(ctx, channelID, 1, prevID(messageID)); err == nil && len(msgs) > 0 && msgs[0].ID == messageID {
-		original = msgs[0].Content
+	msgs, err := p.API.ChannelMessages(ctx, channelID, 1, prevID(messageID))
+	switch {
+	case discordapi.IsGone(err):
+		return nil
+	case err != nil:
+		// Without the prompt's text the edit would erase it.
+		return fmt.Errorf("reading prompt %s: %w", messageID, err)
+	case len(msgs) == 0 || msgs[0].ID != messageID:
+		return nil // deleted
+	case strings.Contains(msgs[0].Content, resolvedSeparator):
+		return nil
 	}
-	content := strings.TrimSpace(truncate(original, maxPromptLength) + "\n\n" + outcome)
+	content := strings.TrimSpace(truncate(msgs[0].Content, maxPromptLength)) + resolvedSeparator + outcome
 	empty := []discordgo.MessageComponent{}
 	if _, err := p.API.MessageEdit(ctx, &discordgo.MessageEdit{Channel: channelID, ID: messageID, Content: &content, Components: &empty}); err != nil && !discordapi.IsGone(err) {
 		return fmt.Errorf("updating prompt %s: %w", messageID, err)

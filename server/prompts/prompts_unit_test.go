@@ -184,22 +184,35 @@ func TestResolveFailureKeepsThePromptForRetry(t *testing.T) {
 	assert.Empty(t, stored.Items, "the next sync resolves it")
 }
 
-func TestResolveTreatsAGoneMessageAsResolved(t *testing.T) {
+func TestResolveTreatsADeletedMessageAsResolved(t *testing.T) {
 	f := newFixture(t)
 	require.NoError(t, f.p.Resolve(context.Background(), f.rec.ChannelID, "999", "done"))
+	assert.Empty(t, f.api.CallsTo("MessageEdit"), "nothing to edit")
+
+	m := f.api.AddMessage(&discordgo.Message{ChannelID: f.rec.ChannelID, Content: "question?"})
 	f.api.FailNext("MessageEdit", &discordapi.Error{Status: 403, Code: discordapi.CodeMissingAccess})
-	err := f.p.Resolve(context.Background(), f.rec.ChannelID, "999", "done")
+	err := f.p.Resolve(context.Background(), f.rec.ChannelID, m.ID, "done")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "updating prompt 999")
+	assert.Contains(t, err.Error(), "updating prompt "+m.ID)
 }
 
-func TestResolveKeepsTheOriginalText(t *testing.T) {
+func TestResolveKeepsTheOriginalTextAndAddsOneOutcome(t *testing.T) {
 	f := newFixture(t)
+	ctx := context.Background()
 	m := f.api.AddMessage(&discordgo.Message{ChannelID: f.rec.ChannelID, Content: "question?"})
-	require.NoError(t, f.p.Resolve(context.Background(), f.rec.ChannelID, m.ID, "answered"))
-	assert.Equal(t, "question?\n\nanswered", f.api.Message(f.rec.ChannelID, m.ID).Content)
 
-	// Non-numeric IDs cannot be stepped back; the edit still happens.
+	// A failed read leaves the prompt alone instead of erasing its text.
+	f.api.FailNext("ChannelMessages", &discordapi.Error{Status: 503})
+	require.Error(t, f.p.Resolve(ctx, f.rec.ChannelID, m.ID, "answered"))
+	assert.Equal(t, "question?", f.api.Message(f.rec.ChannelID, m.ID).Content)
+
+	require.NoError(t, f.p.Resolve(ctx, f.rec.ChannelID, m.ID, "answered"))
+	assert.Equal(t, "question?"+resolvedSeparator+"answered", f.api.Message(f.rec.ChannelID, m.ID).Content)
+	// A retry after a failed record write adds no second outcome.
+	require.NoError(t, f.p.Resolve(ctx, f.rec.ChannelID, m.ID, "answered again"))
+	assert.Equal(t, "question?"+resolvedSeparator+"answered", f.api.Message(f.rec.ChannelID, m.ID).Content)
+
+	// Non-numeric IDs cannot be stepped back.
 	assert.Equal(t, "abc", prevID("abc"))
 	assert.Equal(t, "0", prevID("0"))
 	assert.Equal(t, "41", prevID("42"))
