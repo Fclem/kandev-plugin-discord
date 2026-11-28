@@ -360,6 +360,12 @@ Wave 7:
 - Adversarial review round 20 (1 finding) fixed: when the step post's
   nonce returns an already resolved prompt, the post is repeated under a
   nonce derived from that prompt (idempotent on retry).
+- Adversarial review round 21: no findings.
+- Adversarial review round 22 (3 findings) fixed: overwrites deny thread
+  creation and thread posting (new required permissions, overwrite version
+  folded into `RolesKey` so existing channels converge); `allowed_user_ids`
+  documented as authority without channel access; release checkouts use
+  `persist-credentials: false`, with the token passed only to the pushes.
 
 ## Risks
 

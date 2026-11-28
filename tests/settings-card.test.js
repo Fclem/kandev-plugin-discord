@@ -49,8 +49,10 @@ test("initialize/destroy can run twice without duplicate registrations", async (
 test("required permissions match the backend bitset", async () => {
   const { mod } = await loadBundle();
   // MANAGE_CHANNELS|ADD_REACTIONS|VIEW_CHANNEL|SEND_MESSAGES|EMBED_LINKS|
-  // READ_MESSAGE_HISTORY|MANAGE_ROLES|PIN_MESSAGES, as in permissions.go.
-  const expected = [4n, 6n, 10n, 11n, 14n, 16n, 28n, 51n].reduce((a, b) => a | (1n << b), 0n);
+  // READ_MESSAGE_HISTORY|MANAGE_ROLES|CREATE_PUBLIC_THREADS|
+  // CREATE_PRIVATE_THREADS|SEND_MESSAGES_IN_THREADS|PIN_MESSAGES, as in
+  // permissions.go.
+  const expected = [4n, 6n, 10n, 11n, 14n, 16n, 28n, 35n, 36n, 38n, 51n].reduce((a, b) => a | (1n << b), 0n);
   assert.equal(mod.requiredPermissions(), expected.toString());
   assert.equal(BigInt(mod.requiredPermissions()) & 8n, 0n, "never requests ADMINISTRATOR");
 });

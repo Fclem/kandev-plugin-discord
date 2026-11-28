@@ -236,3 +236,16 @@
 - A step that awaits approval again a few minutes after its prompt was
   resolved gets a new prompt with a live Approve button, instead of the
   resolved one Discord returned for the repeated post.
+
+### Fixed (adversarial review round 22)
+
+- Viewers can no longer write in threads of task channels, and nobody can
+  write in threads of archived channels or `#kandev-status`; thread creation
+  is denied in task channels too, since thread messages never reach Kandev.
+  The bot now needs Create Public Threads, Create Private Threads, and Send
+  Messages in Threads (to deny them); the invite link includes them, and
+  existing task channels rewrite their permissions.
+- The settings page and README say that extra operator user IDs grant
+  authority in every bound server but no channel access.
+- The release workflow no longer leaves a push-capable token on disk while
+  dependencies, tests, and packaging tools run; only the push uses it.

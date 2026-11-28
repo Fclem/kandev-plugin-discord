@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -110,4 +111,56 @@ func TestAdminCategoryNamedLikeARolloverIsLeftAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, rec.ArchiveCategoryIDs, mine.ID, "user category adopted as an archive category")
 	assert.Empty(t, api.Channels[mine.ID].PermissionOverwrites, "user category re-permissioned: %v", api.Channels[mine.ID].PermissionOverwrites)
+}
+
+// effectivePerms applies channel overwrites the way Discord does: @everyone,
+// then the member's roles together, then the member.
+func effectivePerms(guildID string, base int64, roles []string, userID string, ows []*discordgo.PermissionOverwrite) int64 {
+	p := base
+	for _, o := range ows {
+		if o.ID == guildID && o.Type == discordgo.PermissionOverwriteTypeRole {
+			p = (p &^ o.Deny) | o.Allow
+		}
+	}
+	var allow, deny int64
+	for _, o := range ows {
+		if o.Type == discordgo.PermissionOverwriteTypeRole && slices.Contains(roles, o.ID) {
+			allow |= o.Allow
+			deny |= o.Deny
+		}
+	}
+	p = (p &^ deny) | allow
+	for _, o := range ows {
+		if o.ID == userID && o.Type == discordgo.PermissionOverwriteTypeMember {
+			p = (p &^ o.Deny) | o.Allow
+		}
+	}
+	return p
+}
+
+// Threads are never routed to Kandev and SEND_MESSAGES does not cover them:
+// no human role may start or write in threads, and read-only roles may not
+// write at all, given Discord's default @everyone permissions.
+func TestOverwritesDenyThreadsAndKeepReadOnlyRolesReadOnly(t *testing.T) {
+	r := Roles{GuildID: guildID, OperatorRoleID: "300000000000000001", ViewerRoleID: "300000000000000002", BotUserID: "900000000000000001"}
+	everyone := discordapi.PermViewChannel | discordapi.PermSendMessages | discordapi.PermAddReactions | discordapi.PermReadMessageHistory |
+		discordapi.PermCreatePublicThreads | discordapi.PermCreatePrivateThreads | discordapi.PermSendMessagesInThreads
+	threads := discordapi.PermCreatePublicThreads | discordapi.PermCreatePrivateThreads | discordapi.PermSendMessagesInThreads
+	for _, tc := range []struct {
+		name    string
+		role    string
+		ows     []*discordgo.PermissionOverwrite
+		canSend bool
+	}{
+		{"operator in a task channel", r.OperatorRoleID, TaskOverwrites(r), true},
+		{"viewer in a task channel", r.ViewerRoleID, TaskOverwrites(r), false},
+		{"operator in a read-only channel", r.OperatorRoleID, ReadOnlyOverwrites(r), false},
+		{"viewer in a read-only channel", r.ViewerRoleID, ReadOnlyOverwrites(r), false},
+	} {
+		p := effectivePerms(guildID, everyone, []string{tc.role}, "500000000000000001", tc.ows)
+		assert.NotZero(t, p&discordapi.PermViewChannel, tc.name)
+		assert.Equal(t, tc.canSend, p&discordapi.PermSendMessages != 0, tc.name)
+		assert.Zero(t, p&threads, "%s: thread permissions %b", tc.name, p&threads)
+	}
+	assert.Zero(t, effectivePerms(guildID, everyone, nil, "500000000000000001", TaskOverwrites(r))&discordapi.PermViewChannel, "hidden from @everyone")
 }

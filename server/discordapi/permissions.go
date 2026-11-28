@@ -18,17 +18,22 @@ const Administrator uint64 = 1 << 3
 // Permission bits used in channel and category overwrites (discordgo's
 // int64 representation).
 const (
-	PermAddReactions       int64 = 1 << 6
-	PermViewChannel        int64 = 1 << 10
-	PermSendMessages       int64 = 1 << 11
-	PermEmbedLinks         int64 = 1 << 14
-	PermReadMessageHistory int64 = 1 << 16
-	PermPinMessages        int64 = 1 << 51
+	PermAddReactions          int64 = 1 << 6
+	PermViewChannel           int64 = 1 << 10
+	PermSendMessages          int64 = 1 << 11
+	PermEmbedLinks            int64 = 1 << 14
+	PermReadMessageHistory    int64 = 1 << 16
+	PermCreatePublicThreads   int64 = 1 << 35
+	PermCreatePrivateThreads  int64 = 1 << 36
+	PermSendMessagesInThreads int64 = 1 << 38
+	PermPinMessages           int64 = 1 << 51
 )
 
 // RequiredPermissions are the bot permissions the plugin needs in a bound
 // server: provisioning roles and categories, one channel per task, posting,
-// reacting, and pinning the task card.
+// reacting, and pinning the task card. The thread permissions are only
+// denied in overwrites (task messages are never read from threads); Discord
+// lets a bot set only overwrite bits it holds.
 var RequiredPermissions = []Permission{
 	{"MANAGE_CHANNELS", 1 << 4},
 	{"ADD_REACTIONS", 1 << 6},
@@ -37,6 +42,9 @@ var RequiredPermissions = []Permission{
 	{"EMBED_LINKS", 1 << 14},
 	{"READ_MESSAGE_HISTORY", 1 << 16},
 	{"MANAGE_ROLES", 1 << 28},
+	{"CREATE_PUBLIC_THREADS", 1 << 35},
+	{"CREATE_PRIVATE_THREADS", 1 << 36},
+	{"SEND_MESSAGES_IN_THREADS", 1 << 38},
 	{"PIN_MESSAGES", 1 << 51},
 }
 

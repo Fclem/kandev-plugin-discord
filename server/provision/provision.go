@@ -26,14 +26,21 @@ const (
 	StatusChannelName   = "kandev-status"
 )
 
-// Overwrite bit sets.
+// Overwrite bit sets. Threads are never routed to Kandev, and Discord's
+// SEND_MESSAGES does not cover them, so every human role is denied thread
+// creation and thread posting; read-only roles are denied sending too.
 const (
 	botAllow = discordapi.PermViewChannel | discordapi.PermSendMessages | discordapi.PermReadMessageHistory |
 		discordapi.PermEmbedLinks | discordapi.PermAddReactions | discordapi.PermPinMessages
 	readAllow  = discordapi.PermViewChannel | discordapi.PermReadMessageHistory
 	writeAllow = readAllow | discordapi.PermSendMessages | discordapi.PermAddReactions
-	writeDeny  = discordapi.PermSendMessages | discordapi.PermAddReactions
+	threadDeny = discordapi.PermCreatePublicThreads | discordapi.PermCreatePrivateThreads | discordapi.PermSendMessagesInThreads
+	writeDeny  = discordapi.PermSendMessages | discordapi.PermAddReactions | threadDeny
 )
+
+// OverwritesVersion changes whenever the overwrite bit sets above change,
+// so existing task channels rewrite their overwrites (channels.RolesKey).
+const OverwritesVersion = "2"
 
 // Roles identifies the IDs an overwrite set refers to.
 type Roles struct {
@@ -45,10 +52,10 @@ func RolesOf(g store.Guild, botUserID string) Roles {
 	return Roles{GuildID: g.GuildID, OperatorRoleID: g.OperatorRoleID, ViewerRoleID: g.ViewerRoleID, BotUserID: botUserID}
 }
 
-// TaskOverwrites: hidden from @everyone; operators read and write; viewers
-// read; the bot has what it needs.
+// TaskOverwrites: hidden from @everyone; operators read and write (no
+// threads); viewers read; the bot has what it needs.
 func TaskOverwrites(r Roles) []*discordgo.PermissionOverwrite {
-	return overwrites(r, writeAllow, 0)
+	return overwrites(r, writeAllow, threadDeny)
 }
 
 // ReadOnlyOverwrites is TaskOverwrites with sending denied to operators,

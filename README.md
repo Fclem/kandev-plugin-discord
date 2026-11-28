@@ -75,7 +75,7 @@ Use this URL, replacing `<APPLICATION_ID>` (the settings page also shows a
 ready-made link for each bound server):
 
 ```
-https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot%20applications.commands&permissions=2251800082205776
+https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot%20applications.commands&permissions=2252178039327824
 ```
 
 Open it, choose your server, keep every listed permission checked, and click
@@ -89,6 +89,7 @@ Open it, choose your server, keep every listed permission checked, and click
 | Add Reactions | Acknowledge delivered (✅), queued (🕒), or rejected (⚠️/⛔) messages |
 | Embed Links | Task cards and links |
 | Pin Messages | Pin the task card |
+| Create Public Threads, Create Private Threads, Send Messages in Threads | Deny them in task channels: thread messages never reach Kandev, and Discord lets a bot set only permissions it holds |
 
 The scope `applications.commands` lets the bot register its slash commands.
 The bot never asks for **Administrator**.
@@ -135,12 +136,17 @@ one channel per open task.
 
 ### 9. Decide who may control tasks from Discord
 
-Members with the **Kandev Operator** role (configurable), or whose user IDs
-appear in **Extra operator user IDs**, can message tasks and run `/stop`,
-`/approve`, and `/deny`. Everyone else can only read channels they can see,
-and `/status` works for anyone in a task channel. Anyone who can assign that
-role in your server can chat with and stop the bound workspace's tasks, so
-keep `Manage Roles` limited to people you trust.
+Members with the **Kandev Operator** role (configurable) can message tasks
+and run `/stop`, `/approve`, and `/deny`. Everyone else can only read
+channels they can see, and `/status` works for anyone in a task channel.
+Anyone who can assign that role in your server can chat with and stop the
+bound workspace's tasks, so keep `Manage Roles` limited to people you trust.
+
+**Extra operator user IDs** grant the same authority without the role, in
+every bound server, but no channel access: task channels are visible only to
+the operator and viewer roles (and to server administrators). Use it for
+administrators who should not hold the role; a listed member who only has
+the viewer role can run the commands but not post in task channels.
 
 ### 10. Grant Host access (workspace manager)
 

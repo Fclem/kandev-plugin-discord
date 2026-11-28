@@ -98,7 +98,7 @@ config_schema:
     allowed_user_ids:
       type: string
       title: "Extra operator user IDs (optional)"
-      description: "Comma-separated Discord user IDs treated as operators without the role."
+      description: "Comma-separated Discord user IDs with operator authority in every bound server, without the role. They see task channels only through a role or Administrator."
     kandev_base_url:
       type: string
       title: "Kandev base URL (optional)"

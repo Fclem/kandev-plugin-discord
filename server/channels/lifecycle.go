@@ -201,8 +201,12 @@ func MarkDeleted(rec store.Channel, now time.Time) store.Channel {
 
 func (m *Manager) roles(g store.Guild) provision.Roles { return provision.RolesOf(g, m.BotUserID) }
 
-// RolesKey identifies the role set a channel's overwrites were written for.
-func RolesKey(g store.Guild) string { return g.OperatorRoleID + "/" + g.ViewerRoleID }
+// RolesKey identifies the role set and overwrite version a channel's
+// overwrites were written for; a change of either makes Converge rewrite
+// them.
+func RolesKey(g store.Guild) string {
+	return "v" + provision.OverwritesVersion + ":" + g.OperatorRoleID + "/" + g.ViewerRoleID
+}
 
 func (m *Manager) topic(in Input) string {
 	return Topic(in.Task, in.ParentIdentifier, m.Config.TaskURL(in.Task.ID))
