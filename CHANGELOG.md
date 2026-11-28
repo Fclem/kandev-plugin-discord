@@ -270,3 +270,12 @@
 - The release push job checks out `main` and refuses to run unless it is
   the commit the checks validated, instead of checking out a commit named
   by the job that ran third-party code.
+
+### Fixed (adversarial review round 26)
+
+- The release publish job names the release and its files from the pushed
+  tag, never from the verification job's outputs, and never replaces the
+  files of an existing release.
+- The release push job computes the next version itself
+  (`scripts/next-version.sh`, also used by the checks) and only accepts the
+  validation job's version when it matches.

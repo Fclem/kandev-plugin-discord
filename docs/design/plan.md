@@ -379,6 +379,10 @@ Wave 7:
 - Adversarial review round 25 (1 finding) fixed: `push` checks out `main`
   and requires it to equal `prepare`'s validated commit before running
   anything, so `prepare`'s outputs cannot select the released commit.
+- Adversarial review round 26 (2 findings) fixed: `release` takes the tag
+  from the event or `push` (package name derived from it) with
+  `overwrite_files: false`; `push` recomputes the version with
+  `scripts/next-version.sh` and requires it to equal `prepare`'s.
 
 ## Risks
 
