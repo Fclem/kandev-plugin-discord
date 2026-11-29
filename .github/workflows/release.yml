@@ -2,6 +2,14 @@ name: release
 
 # Manual releases validate the candidate package before changing main or tags.
 # Pushed release tags run the same checks before GitHub publishes assets.
+#
+# Jobs that run repository builds or third-party code (Go modules, npm
+# packages, the Kandev packaging tools) only get a read-only token. The jobs
+# holding contents: write (push, release) run none of it and use no value a
+# read-only job produced except to check it: push checks out main, requires
+# it to be the commit prepare validated, recomputes the version and writes
+# the release metadata with the repository's scripts and git; release names
+# the release from the event or push and only uploads the verified files.
 on:
   push:
     tags:
@@ -32,13 +40,14 @@ permissions:
 
 jobs:
   prepare:
-    name: Validate and prepare release commit
+    name: Validate the release candidate
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      base: ${{ steps.version.outputs.base }}
     steps:
       - name: Require main
         env:
@@ -56,6 +65,7 @@ jobs:
           path: plugin
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Read pinned packaging-tool revision
         id: tooling
@@ -74,6 +84,7 @@ jobs:
           repository: kdlbs/kandev
           path: plugin/.build/kandev-tooling
           ref: ${{ steps.tooling.outputs.ref }}
+          persist-credentials: false
           sparse-checkout: |
             apps/backend
             pluginsdk
@@ -105,45 +116,8 @@ jobs:
           BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
-          CURRENT_VERSION="$(sed -nE 's/^version: "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' manifest.yaml)"
-          MAKE_VERSION="$(sed -nE 's/^VERSION := ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' Makefile)"
-          test -n "$CURRENT_VERSION" || { echo "manifest.yaml has no SemVer version." >&2; exit 1; }
-          test "$CURRENT_VERSION" = "$MAKE_VERSION" || {
-            echo "manifest.yaml ($CURRENT_VERSION) and Makefile ($MAKE_VERSION) disagree." >&2
-            exit 1
-          }
-
-          LATEST_TAG="$(git tag --list 'v*' | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)"
-          BASELINE="$(CURRENT_VERSION="$CURRENT_VERSION" LATEST_TAG="$LATEST_TAG" python3 - <<'PY'
-          import os
-          current = tuple(map(int, os.environ["CURRENT_VERSION"].split(".")))
-          latest = os.environ["LATEST_TAG"].removeprefix("v")
-          tagged = tuple(map(int, latest.split("."))) if latest else (0, 0, 0)
-          print(".".join(map(str, max(current, tagged))))
-          PY
-          )"
-          IFS=. read -r MAJOR MINOR PATCH <<<"$BASELINE"
-          case "$BUMP" in
-            patch) NEXT="$MAJOR.$MINOR.$((PATCH + 1))" ;;
-            minor) NEXT="$MAJOR.$((MINOR + 1)).0" ;;
-            major) NEXT="$((MAJOR + 1)).0.0" ;;
-            *) echo "Unsupported version bump: $BUMP" >&2; exit 1 ;;
-          esac
-          TAG="v$NEXT"
-
-          if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
-            echo "Tag already exists locally: $TAG" >&2
-            exit 1
-          fi
-          REMOTE_TAG="$(git ls-remote --tags origin "refs/tags/$TAG")"
-          test -z "$REMOTE_TAG" || { echo "Tag already exists on origin: $TAG" >&2; exit 1; }
-
-          echo "Current version: $CURRENT_VERSION"
-          echo "Latest release tag: ${LATEST_TAG:-none}"
-          echo "Next version: $NEXT"
-          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "previous_tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+          sh scripts/next-version.sh "$BUMP" | tee -a "$GITHUB_OUTPUT"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Report dry run
         if: ${{ inputs.dry_run }}
@@ -155,25 +129,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
-        run: |
-          set -euo pipefail
-          sed -i -E "s/^version: \"[0-9]+\.[0-9]+\.[0-9]+\"$/version: \"$VERSION\"/" manifest.yaml
-          sed -i -E "s/^VERSION := [0-9]+\.[0-9]+\.[0-9]+$/VERSION := $VERSION/" Makefile
-
-          if [ -n "$PREVIOUS_TAG" ]; then RANGE="$PREVIOUS_TAG..HEAD"; else RANGE=HEAD; fi
-          CHANGES="$(git log --no-merges --format='- %s (%h)' "$RANGE")"
-          test -n "$CHANGES" || CHANGES="- Initial release"
-          {
-            echo "# Changelog"
-            echo
-            printf '## [%s] - %s\n\n' "$VERSION" "$(date -u +%F)"
-            echo "### Changed"
-            echo
-            printf '%s\n' "$CHANGES"
-            echo
-            test ! -f CHANGELOG.md || tail -n +2 CHANGELOG.md
-          } > CHANGELOG.md.next
-          mv CHANGELOG.md.next CHANGELOG.md
+        run: sh scripts/release-metadata.sh "$VERSION" "$PREVIOUS_TAG"
 
       - name: Validate release identity
         if: ${{ !inputs.dry_run }}
@@ -200,40 +156,96 @@ jobs:
           PACKAGE_FILE="$(make --no-print-directory -s package-file)"
           sh scripts/verify-release-version.sh "$TAG" "$PACKAGE_FILE"
 
-      - name: Commit and tag validated release metadata
-        if: ${{ !inputs.dry_run }}
+  push:
+    name: Commit and tag the release
+    needs: prepare
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      # main, never a commit prepare names: prepare runs third-party code, so
+      # push recomputes everything and only checks that prepare validated it.
+      - name: Check out main and release tags
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: plugin
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute the release from main
+        id: next
         working-directory: plugin
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          BUMP: ${{ inputs.bump }}
+          VALIDATED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          # main and the version must be the ones prepare validated.
+          test "$(git rev-parse HEAD)" = "$BASE" || { echo "main moved since the checks ran; release again." >&2; exit 1; }
+          next="$(sh scripts/next-version.sh "$BUMP")"
+          test "$next" = "$(printf '%s\n' "$next" | grep -E '^(version=[0-9]+\.[0-9]+\.[0-9]+|tag=v[0-9]+\.[0-9]+\.[0-9]+|previous_tag=(v[0-9]+\.[0-9]+\.[0-9]+)?)$')"
+          test "$(printf '%s\n' "$next" | sed -n 's/^version=//p')" = "$VALIDATED_VERSION" || { echo "prepare validated another version." >&2; exit 1; }
+          printf '%s\n' "$next" >> "$GITHUB_OUTPUT"
+
+      - name: Write and check release metadata
+        working-directory: plugin
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          PREVIOUS_TAG: ${{ steps.next.outputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          sh scripts/release-metadata.sh "$VERSION" "$PREVIOUS_TAG"
+          # The version line of manifest.yaml and Makefile, and the
+          # changelog, are the only changes.
+          test "$(git diff --numstat -- manifest.yaml Makefile)" = "$(printf '1\t1\tMakefile\n1\t1\tmanifest.yaml')"
+          test -z "$(git status --porcelain -- . ':!manifest.yaml' ':!Makefile' ':!CHANGELOG.md')"
+
+      - name: Commit, tag, and push
+        working-directory: plugin
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          TAG: ${{ steps.next.outputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add manifest.yaml Makefile CHANGELOG.md
-          git commit -m "release: $VERSION"
-          git push origin HEAD:main
-          git tag -a "$TAG" -m "Release $VERSION"
-          git push origin "$TAG"
+          git -c core.hooksPath=/dev/null add manifest.yaml Makefile CHANGELOG.md
+          git -c core.hooksPath=/dev/null commit -m "release: $VERSION"
+          git -c core.hooksPath=/dev/null tag -a "$TAG" -m "Release $VERSION"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_KEY_1=core.hooksPath
+          export GIT_CONFIG_VALUE_1=/dev/null
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")" || { echo "Tag already exists on origin: $TAG" >&2; exit 1; }
+          # Atomic: main and the tag move together or not at all.
+          git push --atomic origin HEAD:main "refs/tags/$TAG"
 
-  publish:
-    name: Verify package and publish release
-    needs: prepare
+  verify:
+    name: Verify the release package
+    needs: push
     if: >-
       ${{
         always() &&
         (github.event_name == 'push' ||
-        (github.event_name == 'workflow_dispatch' && !inputs.dry_run && needs.prepare.result == 'success'))
+        (github.event_name == 'workflow_dispatch' && !inputs.dry_run && needs.push.result == 'success'))
       }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Check out release commit
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           path: plugin
-          ref: ${{ github.event_name == 'push' && github.ref || needs.prepare.outputs.tag }}
+          ref: ${{ github.event_name == 'push' && github.ref || needs.push.outputs.tag }}
+          persist-credentials: false
 
       - name: Read pinned packaging-tool revision
         id: tooling
@@ -250,6 +262,7 @@ jobs:
           repository: kdlbs/kandev
           path: plugin/.build/kandev-tooling
           ref: ${{ steps.tooling.outputs.ref }}
+          persist-credentials: false
           sparse-checkout: |
             apps/backend
             pluginsdk
@@ -275,7 +288,7 @@ jobs:
         id: verify
         working-directory: plugin
         env:
-          TAG: ${{ github.event_name == 'push' && github.ref_name || needs.prepare.outputs.tag }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || needs.push.outputs.tag }}
         run: |
           set -euo pipefail
           sh scripts/verify-release-version.sh "$TAG"
@@ -301,11 +314,49 @@ jobs:
           tar -xOzf "$PACKAGE_FILE" checksums.txt > checksums.txt
           sha256sum "$PACKAGE_FILE" >> checksums.txt
 
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            plugin/${{ steps.verify.outputs.package }}
+            plugin/checksums.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish the GitHub release
+    needs: [push, verify]
+    if: ${{ always() && needs.verify.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The tag and file names come from the event or the push job, never
+      # from verify, which runs third-party code.
+      - name: Name the release
+        id: name
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || needs.push.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "package=kandev-plugin-discord-${TAG#v}.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: ${{ steps.verify.outputs.tag }}
+          tag_name: ${{ steps.name.outputs.tag }}
           files: |
-            plugin/${{ steps.verify.outputs.package }}
-            plugin/checksums.txt
+            release-files/${{ steps.name.outputs.package }}
+            release-files/checksums.txt
+          fail_on_unmatched_files: true
+          overwrite_files: false
           generate_release_notes: true
