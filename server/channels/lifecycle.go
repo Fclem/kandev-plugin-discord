@@ -134,6 +134,11 @@ func (m *Manager) Sync(ctx context.Context, in Input) (Result, error) {
 		return next, err
 	case store.StatusArchived:
 		if want {
+			if !rec.AccessLostAt.IsZero() && !rec.UpdatedAt.Before(m.RetryPoint) {
+				// The bot lost access to it: retried at the next retry
+				// point, not on every task event.
+				return Result{Rec: rec}, nil
+			}
 			return m.reopen(ctx, in)
 		}
 		// The deadline follows the current retention setting, so changing
@@ -620,6 +625,18 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 	if err != nil {
 		if discordapi.IsGone(err) {
 			return Result{Rec: MarkDeleted(rec, in.Now), Changed: true}, nil
+		}
+		if !archive && discordapi.IsForbidden(err) && rec.Status == store.StatusArchived {
+			// The bot cannot reach the archived channel to reopen it:
+			// lost access, noted once and retried at the next retry point.
+			if rec.AccessLostAt.IsZero() {
+				rec.AccessLostAt = in.Now
+				if m.Note != nil {
+					m.Note(ctx, in.Guild, fmt.Sprintf("⚠️ The bot lost access to <#%s>, so the channel of %s cannot be reopened. Restore the bot's permissions there; the plugin retries every 5 minutes.", rec.ChannelID, label(in.Task)))
+				}
+			}
+			rec.LastError, rec.UpdatedAt = "the bot lost access to the channel: "+err.Error(), in.Now
+			return Result{Rec: rec, Changed: true}, nil
 		}
 		verb := "reopening"
 		if archive {

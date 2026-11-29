@@ -425,6 +425,9 @@ Wave 7:
   in place; a same-state move keeps `AccessLostAt` for the recovery note;
   a channel missing from the listing is edited (403/404 decide) instead of
   being placed in a new category.
+- Adversarial review round 37 (1 finding) fixed: a 403 on reopen keeps the
+  record archived with `AccessLostAt` and one note; Sync skips the reopen
+  until the next retry point.
 
 ## Risks
 

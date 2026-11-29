@@ -357,3 +357,9 @@
   channel.
 - A channel that cannot be moved at the server limit, or that the bot can
   no longer see, no longer triggers a category request every minute.
+
+### Fixed (adversarial review round 37)
+
+- Reopening a task whose archived channel the bot can no longer reach is
+  handled as lost access: one note, and the reopen is retried every five
+  minutes instead of on every task event.
