@@ -419,6 +419,12 @@ Wave 7:
   record with an unknown `RolesKey` for its status (`converge`); a failed
   record write after a sync kicks a retry; a closed task clears a capacity
   block (`capacity_blocked` becomes `deleted`, `atCapacity` is cleared).
+- Adversarial review round 36 (3 findings) fixed: the move intent is saved
+  only when the move switches between writable and read-only; a move
+  refused at capacity restores the record's overwrites key and converges
+  in place; a same-state move keeps `AccessLostAt` for the recovery note;
+  a channel missing from the listing is edited (403/404 decide) instead of
+  being placed in a new category.
 
 ## Risks
 

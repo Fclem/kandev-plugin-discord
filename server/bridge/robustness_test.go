@@ -817,7 +817,7 @@ func TestLostChannelAccessWaitsForTheNextRetryPoint(t *testing.T) {
 	assert.Contains(t, h.texts(rec.ChannelID), "answer")
 	assert.Zero(t, h.channel(t, "1").AccessLostAt)
 	notes = h.texts(g.StatusChannelID)
-	assert.Contains(t, notes[len(notes)-1], "access to", "the recovery is announced")
+	assert.Contains(t, notes[len(notes)-1], "has access to <#"+rec.ChannelID+"> again", "the recovery is announced")
 }
 
 // A task closed while its channel was failed for lost access gets that

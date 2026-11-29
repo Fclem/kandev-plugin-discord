@@ -539,10 +539,18 @@ func (m *Manager) reopen(ctx context.Context, in Input) (Result, error) {
 
 // move archives (read-only, archive category) or reopens a channel. A
 // channel already in a destination category only has its overwrites
-// changed: no category is needed, even at the server's channel limit.
+// changed: no category is needed, even at the server's channel limit. One
+// missing from the listing (hidden from the bot, or deleted) is left to
+// its edit's answer (403 or 404) rather than placed anew.
 func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, error) {
 	rec := in.Rec
-	if m.SaveRecord != nil && rec.RolesKey != "" {
+	target := store.StatusActive
+	if archive {
+		target = store.StatusArchived
+	}
+	// Changing between writable and read-only: a lost record write after
+	// the edit must make the next sync rewrite the overwrites.
+	if m.SaveRecord != nil && rec.RolesKey != "" && rec.Status != target {
 		pending := rec
 		pending.RolesKey = ""
 		if err := m.SaveRecord(ctx, pending); err != nil {
@@ -557,11 +565,20 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		if archive {
 			overwrites, dest = provision.ReadOnlyOverwrites(m.roles(p.guild)), p.guild.ArchiveCategoryIDs
 		}
+		listed := false
 		for _, c := range p.channels {
-			if c.ID == rec.ChannelID && c.ParentID != "" && slices.Contains(dest, c.ParentID) {
+			if c.ID != rec.ChannelID {
+				continue
+			}
+			listed = true
+			if c.ParentID != "" && slices.Contains(dest, c.ParentID) {
 				_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: overwrites})
 				return err
 			}
+		}
+		if !listed {
+			_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: overwrites})
+			return err
 		}
 		return p.tryParents(ctx, workspaceOf(in), archive, func(parent string) error {
 			_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{ParentID: parent, PermissionOverwrites: overwrites})
@@ -569,16 +586,26 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		})
 	})
 	if discordapi.HasCode(err, discordapi.CodeMaxGuildChannels) {
-		// No category can be added at the server's 500-channel limit.
-		if !archive {
+		// No category can be added at the server's 500-channel limit, so
+		// nothing moved in Discord: the record keeps its overwrites key,
+		// and the overwrites converge where the channel is.
+		rec.RolesKey = in.Rec.RolesKey
+		stay := func() (Result, error) {
+			res, err := m.Converge(ctx, Input{Task: in.Task, Rec: rec, Guild: in.Guild, Now: in.Now}, rec.Status == store.StatusArchived)
+			res.Changed = true
+			return res, err
+		}
+		switch {
+		case !archive && rec.Status == store.StatusActive:
+			return stay() // open, writable where it is
+		case !archive:
 			if rec.LastError != atCapacity && m.Note != nil {
 				m.Note(ctx, in.Guild, fmt.Sprintf("Cannot reopen the channel of %s: the server has 500 channels. Delete archived channels or lower the archive retention; the plugin retries every 5 minutes.", label(in.Task)))
 			}
 			rec.LastError, rec.UpdatedAt = atCapacity, in.Now
-			return Result{Rec: rec, Changed: true}, nil
-		}
-		if rec.ArchivedInPlace && rec.Status == store.StatusArchived {
-			return Result{Rec: rec}, nil // still no room: stays where it is
+			return stay()
+		case rec.ArchivedInPlace && rec.Status == store.StatusArchived:
+			return stay() // still no room: stays where it is
 		}
 		// Archive in place: read-only where it is, so the closed task's
 		// channel stops taking messages; moved once there is room.
@@ -600,9 +627,14 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		}
 		return Result{Rec: rec}, fmt.Errorf("%s channel: %w", verb, err)
 	}
-	// The move worked, so the bot has access (again).
-	rec.RolesKey, rec.UpdatedAt, rec.CloseRequestedAt, rec.AccessLostAt = RolesKey(in.Guild), in.Now, time.Time{}, time.Time{}
+	rec.RolesKey, rec.UpdatedAt, rec.CloseRequestedAt = RolesKey(in.Guild), in.Now, time.Time{}
 	rec.LastError, rec.ArchivedInPlace = "", inPlace
+	if in.Rec.Status != target {
+		// A new state: access is proven. A same-state move (a reactivated
+		// channel) keeps AccessLostAt, so the bridge announces recovery
+		// once mirroring works.
+		rec.AccessLostAt = time.Time{}
+	}
 	if !archive {
 		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusActive, time.Time{}, time.Time{}
 		if in.Rec.Status != store.StatusActive {

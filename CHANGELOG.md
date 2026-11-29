@@ -348,3 +348,12 @@
   writable for a closed one).
 - Each reopen or creation blocked at the server limit is noted, even after
   an earlier blocked attempt for the same task.
+
+### Fixed (adversarial review round 36)
+
+- A role change reaches channels held where they are at the server limit
+  (archived in place, or a reopen that cannot find room).
+- `#kandev-status` again announces when the bot regains access to a
+  channel.
+- A channel that cannot be moved at the server limit, or that the bot can
+  no longer see, no longer triggers a category request every minute.
