@@ -372,3 +372,9 @@
 - Messages posted in an archived channel (by administrators, or racing the
   close) are no longer delivered to the task when it reopens, nor answered
   as missed while the bridge was offline.
+
+### Fixed (adversarial review round 39)
+
+- After a reopen, messages are no longer skipped when the Kandev host's
+  clock runs ahead of Discord's, or when a reopen is retried after a failed
+  save.

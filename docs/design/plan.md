@@ -433,6 +433,10 @@ Wave 7:
   converge) and kept across a reopen, so the bridge announces recovery; a
   reopen moves the inbound cursor to the reopen time
   (`discordapi.SnowflakeAt`).
+- Adversarial review round 39 (2 findings) fixed: the reopen boundary is
+  the channel's `last_message_id` from the listing read before the edit
+  (Discord's clock, not the host's), saved with the move intent; a retried
+  reopen with an unconfirmed intent keeps it.
 
 ## Risks
 

@@ -556,35 +556,40 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 	if archive {
 		target = store.StatusArchived
 	}
-	// Changing between writable and read-only: a lost record write after
-	// the edit must make the next sync rewrite the overwrites.
-	if m.SaveRecord != nil && rec.RolesKey != "" && rec.Status != target {
-		pending := rec
-		pending.RolesKey = ""
-		if err := m.SaveRecord(ctx, pending); err != nil {
-			return Result{Rec: rec}, fmt.Errorf("saving move intent: %w", err)
-		}
-		rec.RolesKey = ""
-	}
 	inPlace := false
 	err := m.place(ctx, in, func(p *placement) error {
+		var listed *discordgo.Channel
+		for _, c := range p.channels {
+			if c.ID == rec.ChannelID {
+				listed = c
+				break
+			}
+		}
+		// Reopening: the inbound cursor jumps to the channel's newest
+		// message, read from Discord before the channel turns writable, so
+		// messages posted while it was archived are skipped and every later
+		// one is delivered whatever the clocks say. A retried reopen (its
+		// intent unconfirmed: RolesKey "") keeps the boundary saved first.
+		if !archive && rec.Status != store.StatusActive && rec.RolesKey != "" && listed != nil && listed.LastMessageID != "" &&
+			(rec.InboundCursor == "" || discordapi.CompareIDs(listed.LastMessageID, rec.InboundCursor) > 0) {
+			rec.InboundCursor, rec.InboundInflight = listed.LastMessageID, ""
+		}
+		// Changing between writable and read-only: a lost record write
+		// after the edit must make the next sync rewrite the overwrites.
+		if m.SaveRecord != nil && rec.RolesKey != "" && rec.Status != target {
+			pending := rec
+			pending.RolesKey = ""
+			if err := m.SaveRecord(ctx, pending); err != nil {
+				return fmt.Errorf("saving move intent: %w", err)
+			}
+			rec.RolesKey = ""
+		}
 		overwrites := provision.TaskOverwrites(m.roles(p.guild))
 		dest := p.guild.TaskCategoryIDs
 		if archive {
 			overwrites, dest = provision.ReadOnlyOverwrites(m.roles(p.guild)), p.guild.ArchiveCategoryIDs
 		}
-		listed := false
-		for _, c := range p.channels {
-			if c.ID != rec.ChannelID {
-				continue
-			}
-			listed = true
-			if c.ParentID != "" && slices.Contains(dest, c.ParentID) {
-				_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: overwrites})
-				return err
-			}
-		}
-		if !listed {
+		if listed == nil || (listed.ParentID != "" && slices.Contains(dest, listed.ParentID)) {
 			_, err := m.API.ChannelEdit(ctx, rec.ChannelID, &discordgo.ChannelEdit{PermissionOverwrites: overwrites})
 			return err
 		}
@@ -659,12 +664,6 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusActive, time.Time{}, time.Time{}
 		if in.Rec.Status != store.StatusActive {
 			rec.Opens++ // prompts closed on archive are posted again under new nonces
-			// Messages posted while the channel was closed (by members the
-			// read-only overwrites do not bind, or racing the close) are not
-			// delivered on reopen, nor answered as missed while offline.
-			if at := discordapi.SnowflakeAt(in.Now); rec.InboundCursor == "" || discordapi.CompareIDs(at, rec.InboundCursor) > 0 {
-				rec.InboundCursor, rec.InboundInflight = at, ""
-			}
 		}
 		return Result{Rec: rec, Changed: true}, nil
 	}

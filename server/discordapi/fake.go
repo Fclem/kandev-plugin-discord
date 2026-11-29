@@ -256,7 +256,20 @@ func (f *Fake) Channel(_ context.Context, channelID string) (*discordgo.Channel,
 		return nil, &Error{Status: 404, Code: CodeUnknownChannel, Message: "Unknown Channel"}
 	}
 	c := *ch
+	c.LastMessageID = f.lastMessageLocked(channelID)
 	return &c, nil
+}
+
+// lastMessageLocked is a channel's newest message ID, as Discord reports in
+// last_message_id.
+func (f *Fake) lastMessageLocked(channelID string) string {
+	last := ""
+	for _, m := range f.Messages[channelID] {
+		if last == "" || compareIDs(m.ID, last) > 0 {
+			last = m.ID
+		}
+	}
+	return last
 }
 
 func (f *Fake) CurrentUser(context.Context) (*discordgo.User, error) {
@@ -331,6 +344,7 @@ func (f *Fake) GuildChannels(_ context.Context, guildID string) ([]*discordgo.Ch
 			continue // obfuscated: Discord omits channels the bot cannot view
 		}
 		c := *ch
+		c.LastMessageID = f.lastMessageLocked(ch.ID)
 		out = append(out, &c)
 	}
 	return out, nil

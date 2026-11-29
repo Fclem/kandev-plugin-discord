@@ -13,9 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -134,12 +132,6 @@ func IsGone(err error) bool {
 
 // IsForbidden reports a 403 (missing access or permissions).
 func IsForbidden(err error) bool { return Status(err) == http.StatusForbidden }
-
-// SnowflakeAt is the smallest snowflake ID Discord could assign at t; every
-// message posted before t has a smaller ID.
-func SnowflakeAt(t time.Time) string {
-	return strconv.FormatUint(uint64(t.UnixMilli()-discordEpochMs)<<22, 10)
-}
 
 // Probe tells apart a channel missing from GuildChannels: gone when Discord
 // confirms it no longer exists; otherwise err is the read's error (a 403
