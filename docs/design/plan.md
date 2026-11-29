@@ -448,6 +448,9 @@ Wave 7:
 - Adversarial review round 42 (1 finding) fixed: Sync's converge also
   moves a record whose last move is unconfirmed (`MoveUnconfirmed`), so an
   open task's channel left in the archive category is moved back.
+- Adversarial review rounds 43–45: no findings (lifecycle re-audit; the
+  non-lifecycle modules; end-to-end journeys and Fake fidelity). Three
+  consecutive clean rounds ended the review loop.
 
 ## Risks
 
