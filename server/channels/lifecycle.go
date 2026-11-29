@@ -576,7 +576,9 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		}
 		// Changing between writable and read-only: a lost record write
 		// after the edit must make the next sync rewrite the overwrites.
-		if m.SaveRecord != nil && rec.Status != target && !rec.MoveUnconfirmed {
+		// Skipped only while the stored record is already an unconfirmed,
+		// unknown-overwrites intent (a converge since may have set RolesKey).
+		if m.SaveRecord != nil && rec.Status != target && (rec.RolesKey != "" || !rec.MoveUnconfirmed) {
 			pending := rec
 			pending.RolesKey, pending.MoveUnconfirmed = "", true
 			if err := m.SaveRecord(ctx, pending); err != nil {
@@ -643,7 +645,9 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 					m.Note(ctx, in.Guild, fmt.Sprintf("⚠️ The bot lost access to <#%s>, so the channel of %s cannot be reopened. Restore the bot's permissions there; the plugin retries every 5 minutes.", rec.ChannelID, label(in.Task)))
 				}
 			}
-			rec.LastError, rec.UpdatedAt, rec.MoveUnconfirmed = "the bot lost access to the channel: "+err.Error(), in.Now, false
+			// This attempt changed nothing; an earlier unconfirmed one may
+			// have applied, so its flag (and boundary) stays.
+			rec.LastError, rec.UpdatedAt, rec.MoveUnconfirmed = "the bot lost access to the channel: "+err.Error(), in.Now, in.Rec.MoveUnconfirmed
 			return Result{Rec: rec, Changed: true}, nil
 		}
 		verb := "reopening"

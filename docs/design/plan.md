@@ -441,6 +441,10 @@ Wave 7:
   `MoveUnconfirmed` flag marks a move intent whose edit may have applied;
   a refused edit (403, 30013) or success clears it, so the next reopen
   reads a fresh boundary.
+- Adversarial review round 41 (2 findings) fixed: the intent is saved
+  unless the record is already an unconfirmed, unknown-overwrites intent
+  (a flushBeforeClose Converge may have restored RolesKey); a refused
+  reopen keeps an earlier attempt's `MoveUnconfirmed`.
 
 ## Risks
 

@@ -384,3 +384,10 @@
 - A reopen refused by Discord (lost access or missing permissions) no
   longer makes the later successful reopen deliver messages posted while
   the channel was archived.
+
+### Fixed (adversarial review round 41)
+
+- A close retried after an uncertain archive, whose save is then lost, no
+  longer leaves the reopened task's channel read-only in the archive.
+- Messages posted after a reopen that went unrecorded are no longer
+  skipped when a later retry is refused.
