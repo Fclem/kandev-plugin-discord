@@ -437,6 +437,10 @@ Wave 7:
   the channel's `last_message_id` from the listing read before the edit
   (Discord's clock, not the host's), saved with the move intent; a retried
   reopen with an unconfirmed intent keeps it.
+- Adversarial review round 40 (1 finding) fixed: an explicit
+  `MoveUnconfirmed` flag marks a move intent whose edit may have applied;
+  a refused edit (403, 30013) or success clears it, so the next reopen
+  reads a fresh boundary.
 
 ## Risks
 

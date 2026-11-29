@@ -115,7 +115,11 @@ type Channel struct {
 	// ArchivedInPlace marks an archived channel left in its task category
 	// (no archive category could be added at the server's channel limit);
 	// it moves to the archive once there is room.
-	ArchivedInPlace bool              `json:"archived_in_place,omitempty"`
+	ArchivedInPlace bool `json:"archived_in_place,omitempty"`
+	// MoveUnconfirmed marks a saved archive/reopen intent whose Discord edit
+	// may have applied (its result was not recorded); cleared once the edit
+	// is known to have applied or been refused.
+	MoveUnconfirmed bool              `json:"move_unconfirmed,omitempty"`
 	CardEditedAt    time.Time         `json:"card_edited_at,omitzero"`
 	OutboundCursor  Cursor            `json:"outbound_cursor"`
 	InboundCursor   string            `json:"inbound_cursor,omitempty"`

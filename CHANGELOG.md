@@ -378,3 +378,9 @@
 - After a reopen, messages are no longer skipped when the Kandev host's
   clock runs ahead of Discord's, or when a reopen is retried after a failed
   save.
+
+### Fixed (adversarial review round 40)
+
+- A reopen refused by Discord (lost access or missing permissions) no
+  longer makes the later successful reopen deliver messages posted while
+  the channel was archived.

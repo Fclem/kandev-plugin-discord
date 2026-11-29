@@ -234,7 +234,7 @@ const atCapacity = "the server reached Discord's 500-channel limit"
 func MarkDeleted(rec store.Channel, now time.Time) store.Channel {
 	rec.Status = store.StatusDeleted
 	rec.LastError = deletedInDiscord
-	rec.UpdatedAt, rec.AccessLostAt, rec.ArchivedInPlace = now, time.Time{}, false
+	rec.UpdatedAt, rec.AccessLostAt, rec.ArchivedInPlace, rec.MoveUnconfirmed = now, time.Time{}, false, false
 	return rec
 }
 
@@ -436,7 +436,7 @@ func (m *Manager) create(ctx context.Context, in Input) (Result, error) {
 		rec.RolesKey = made.RolesKey
 		rec.InboundCursor, rec.InboundInflight = ch.ID, ""
 		rec.CardMessageID, rec.CardHash, rec.CardPinned = "", "", false
-		rec.ClosedAt, rec.DeleteAfter, rec.ArchivedInPlace = time.Time{}, time.Time{}, false
+		rec.ClosedAt, rec.DeleteAfter, rec.ArchivedInPlace, rec.MoveUnconfirmed = time.Time{}, time.Time{}, false, false
 		if prev.OutboundCursor.CreatedAt == "" {
 			rec.OutboundCursor = store.Cursor{CreatedAt: initialCursor(in.Task, in.Now)}
 		}
@@ -568,21 +568,21 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		// Reopening: the inbound cursor jumps to the channel's newest
 		// message, read from Discord before the channel turns writable, so
 		// messages posted while it was archived are skipped and every later
-		// one is delivered whatever the clocks say. A retried reopen (its
-		// intent unconfirmed: RolesKey "") keeps the boundary saved first.
-		if !archive && rec.Status != store.StatusActive && rec.RolesKey != "" && listed != nil && listed.LastMessageID != "" &&
+		// one is delivered whatever the clocks say. A retry of a reopen that
+		// may have applied (MoveUnconfirmed) keeps the boundary saved first.
+		if !archive && rec.Status != store.StatusActive && !rec.MoveUnconfirmed && listed != nil && listed.LastMessageID != "" &&
 			(rec.InboundCursor == "" || discordapi.CompareIDs(listed.LastMessageID, rec.InboundCursor) > 0) {
 			rec.InboundCursor, rec.InboundInflight = listed.LastMessageID, ""
 		}
 		// Changing between writable and read-only: a lost record write
 		// after the edit must make the next sync rewrite the overwrites.
-		if m.SaveRecord != nil && rec.RolesKey != "" && rec.Status != target {
+		if m.SaveRecord != nil && rec.Status != target && !rec.MoveUnconfirmed {
 			pending := rec
-			pending.RolesKey = ""
+			pending.RolesKey, pending.MoveUnconfirmed = "", true
 			if err := m.SaveRecord(ctx, pending); err != nil {
 				return fmt.Errorf("saving move intent: %w", err)
 			}
-			rec.RolesKey = ""
+			rec.RolesKey, rec.MoveUnconfirmed = "", true
 		}
 		overwrites := provision.TaskOverwrites(m.roles(p.guild))
 		dest := p.guild.TaskCategoryIDs
@@ -602,7 +602,7 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		// No category can be added at the server's 500-channel limit, so
 		// nothing moved in Discord: the record keeps its overwrites key,
 		// and the overwrites converge where the channel is.
-		rec.RolesKey = in.Rec.RolesKey
+		rec.RolesKey, rec.MoveUnconfirmed = in.Rec.RolesKey, false
 		stay := func() (Result, error) {
 			res, err := m.Converge(ctx, Input{Task: in.Task, Rec: rec, Guild: in.Guild, Now: in.Now}, rec.Status == store.StatusArchived)
 			res.Changed = true
@@ -643,7 +643,7 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 					m.Note(ctx, in.Guild, fmt.Sprintf("⚠️ The bot lost access to <#%s>, so the channel of %s cannot be reopened. Restore the bot's permissions there; the plugin retries every 5 minutes.", rec.ChannelID, label(in.Task)))
 				}
 			}
-			rec.LastError, rec.UpdatedAt = "the bot lost access to the channel: "+err.Error(), in.Now
+			rec.LastError, rec.UpdatedAt, rec.MoveUnconfirmed = "the bot lost access to the channel: "+err.Error(), in.Now, false
 			return Result{Rec: rec, Changed: true}, nil
 		}
 		verb := "reopening"
@@ -653,7 +653,7 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 		return Result{Rec: rec}, fmt.Errorf("%s channel: %w", verb, err)
 	}
 	rec.RolesKey, rec.UpdatedAt, rec.CloseRequestedAt = RolesKey(in.Guild), in.Now, time.Time{}
-	rec.LastError, rec.ArchivedInPlace = "", inPlace
+	rec.LastError, rec.ArchivedInPlace, rec.MoveUnconfirmed = "", inPlace, false
 	if archive {
 		// An archived record tracks no outage: the reopen probes access
 		// again. A reopen keeps AccessLostAt (an active record's recovery
@@ -678,7 +678,8 @@ func (m *Manager) remove(ctx context.Context, in Input, why string) (Result, err
 	if err := m.API.ChannelDelete(ctx, rec.ChannelID); err != nil && !discordapi.IsGone(err) {
 		return Result{Rec: rec}, fmt.Errorf("deleting channel (%s): %w", why, err)
 	}
-	rec.Status, rec.UpdatedAt, rec.LastError, rec.AccessLostAt, rec.ArchivedInPlace = store.StatusDeleted, in.Now, "", time.Time{}, false
+	rec.Status, rec.UpdatedAt, rec.LastError, rec.AccessLostAt = store.StatusDeleted, in.Now, "", time.Time{}
+	rec.ArchivedInPlace, rec.MoveUnconfirmed = false, false
 	return Result{Rec: rec, Changed: true}, nil
 }
 
