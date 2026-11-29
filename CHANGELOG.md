@@ -391,3 +391,8 @@
   longer leaves the reopened task's channel read-only in the archive.
 - Messages posted after a reopen that went unrecorded are no longer
   skipped when a later retry is refused.
+
+### Fixed (adversarial review round 42)
+
+- A task reopened while its close was held up after a lost archive save no
+  longer keeps its channel in the archive category.

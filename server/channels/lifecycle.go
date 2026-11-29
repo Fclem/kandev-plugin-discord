@@ -253,10 +253,12 @@ func (m *Manager) topic(in Input) string {
 
 // converge is Converge for Sync: a record whose overwrites are unknown
 // (RolesKey "": a move whose record write may have been lost, or a
-// reactivated channel) may also sit in the wrong category, so it is moved
-// for its status (only its overwrites change when the category is right).
+// reactivated channel) or whose last move is unconfirmed (a later Converge
+// may have restored RolesKey) may also sit in the wrong category, so it is
+// moved for its status (only its overwrites change when the category is
+// right).
 func (m *Manager) converge(ctx context.Context, in Input, readOnly bool) (Result, error) {
-	if in.Rec.RolesKey == "" {
+	if in.Rec.RolesKey == "" || in.Rec.MoveUnconfirmed {
 		return m.move(ctx, in, readOnly)
 	}
 	return m.Converge(ctx, in, readOnly)

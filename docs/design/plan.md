@@ -445,6 +445,9 @@ Wave 7:
   unless the record is already an unconfirmed, unknown-overwrites intent
   (a flushBeforeClose Converge may have restored RolesKey); a refused
   reopen keeps an earlier attempt's `MoveUnconfirmed`.
+- Adversarial review round 42 (1 finding) fixed: Sync's converge also
+  moves a record whose last move is unconfirmed (`MoveUnconfirmed`), so an
+  open task's channel left in the archive category is moved back.
 
 ## Risks
 
