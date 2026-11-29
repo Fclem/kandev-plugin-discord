@@ -428,6 +428,11 @@ Wave 7:
 - Adversarial review round 37 (1 finding) fixed: a 403 on reopen keeps the
   record archived with `AccessLostAt` and one note; Sync skips the reopen
   until the next retry point.
+- Adversarial review round 38 (2 findings) fixed: `AccessLostAt` is cleared
+  when an archived record's channel is reached (archive move or read-only
+  converge) and kept across a reopen, so the bridge announces recovery; a
+  reopen moves the inbound cursor to the reopen time
+  (`discordapi.SnowflakeAt`).
 
 ## Risks
 

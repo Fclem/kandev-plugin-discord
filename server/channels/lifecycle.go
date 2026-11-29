@@ -282,6 +282,9 @@ func (m *Manager) Converge(ctx context.Context, in Input, readOnly bool) (Result
 		return Result{Rec: rec}, fmt.Errorf("updating channel permissions: %w", err)
 	}
 	rec.RolesKey, rec.UpdatedAt = key, in.Now
+	if readOnly {
+		rec.AccessLostAt = time.Time{} // reached: an archived record tracks no outage
+	}
 	return Result{Rec: rec, Changed: true}, nil
 }
 
@@ -646,16 +649,22 @@ func (m *Manager) move(ctx context.Context, in Input, archive bool) (Result, err
 	}
 	rec.RolesKey, rec.UpdatedAt, rec.CloseRequestedAt = RolesKey(in.Guild), in.Now, time.Time{}
 	rec.LastError, rec.ArchivedInPlace = "", inPlace
-	if in.Rec.Status != target {
-		// A new state: access is proven. A same-state move (a reactivated
-		// channel) keeps AccessLostAt, so the bridge announces recovery
-		// once mirroring works.
+	if archive {
+		// An archived record tracks no outage: the reopen probes access
+		// again. A reopen keeps AccessLostAt (an active record's recovery
+		// is announced once mirroring works).
 		rec.AccessLostAt = time.Time{}
 	}
 	if !archive {
 		rec.Status, rec.ClosedAt, rec.DeleteAfter = store.StatusActive, time.Time{}, time.Time{}
 		if in.Rec.Status != store.StatusActive {
 			rec.Opens++ // prompts closed on archive are posted again under new nonces
+			// Messages posted while the channel was closed (by members the
+			// read-only overwrites do not bind, or racing the close) are not
+			// delivered on reopen, nor answered as missed while offline.
+			if at := discordapi.SnowflakeAt(in.Now); rec.InboundCursor == "" || discordapi.CompareIDs(at, rec.InboundCursor) > 0 {
+				rec.InboundCursor, rec.InboundInflight = at, ""
+			}
 		}
 		return Result{Rec: rec, Changed: true}, nil
 	}

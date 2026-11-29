@@ -363,3 +363,12 @@
 - Reopening a task whose archived channel the bot can no longer reach is
   handled as lost access: one note, and the reopen is retried every five
   minutes instead of on every task event.
+
+### Fixed (adversarial review round 38)
+
+- After a reopen blocked by lost access, the recovery is announced, a
+  channel reached again while the task was closed reopens right away, and
+  a second outage gets its own note.
+- Messages posted in an archived channel (by administrators, or racing the
+  close) are no longer delivered to the task when it reopens, nor answered
+  as missed while the bridge was offline.
